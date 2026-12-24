@@ -10,12 +10,15 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.classList.add("active");
       const target = btn.dataset.tab;
       document.getElementById(target).classList.add("active");
+      if (target === "observabilityTab") {
+        loadTraces();
+      }
     });
   });
 
   // Pattern Chips
   const patternChips = document.querySelectorAll(".pattern-chip");
-  let selectedPattern = "P3";
+  let selectedPattern = "P7";
 
   patternChips.forEach(chip => {
     chip.addEventListener("click", () => {
@@ -26,53 +29,192 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  // System 1 Provider Chips
+  const providerChips = document.querySelectorAll(".provider-chip");
+  let selectedProvider = "nemotron_ensemble";
+
+  providerChips.forEach(chip => {
+    chip.addEventListener("click", () => {
+      providerChips.forEach(c => c.classList.remove("active"));
+      chip.classList.add("active");
+      selectedProvider = chip.dataset.provider;
+      updateProviderHelp(selectedProvider);
+    });
+  });
+
+  // System 2 Provider Chips
+  const s2Chips = document.querySelectorAll(".s2-chip");
+  let selectedS2 = "nemotron";
+
+  s2Chips.forEach(chip => {
+    chip.addEventListener("click", () => {
+      s2Chips.forEach(c => c.classList.remove("active"));
+      chip.classList.add("active");
+      selectedS2 = chip.dataset.s2;
+    });
+  });
+
+  function updateProviderHelp(pr) {
+    const helpEl = document.getElementById("providerHelp");
+    const desc = {
+      nemotron_ensemble: "Dual System 1 Ensemble: NVIDIA Nemotron (Decision 8B / Local Nano 30B-A3B non-thinking) + Laya AI consensus gate.",
+      nemotron: "NVIDIA Nemotron System 1: Uses local Nemotron-3-Nano-30B-A3B (enable_thinking=False) or NIM Nemotron 3.5 Decision 8B.",
+      laya: "Laya AI: Open-source, open-weights decision model (Apache 2.0). Zero cloud cost, local execution.",
+      jev: "TypeSafe Jev: Cloud decision model via single forward pass.",
+      ensemble: "Dual System 1 Ensemble: Joint probability blending between Jev & Laya.",
+    };
+    if (helpEl) helpEl.textContent = desc[pr] || "";
+  }
+
   function updatePatternHelp(p) {
     const helpEl = document.getElementById("patternHelp");
     const desc = {
-      P1: "P1 Cascade: Default-interventionist. Fast Jev check; deliberates with fixed budget if c < tau.",
-      P2: "P2 Budgeted: Metacognitive allocation. Deliberates with task-conditioned budget B*(c, task).",
-      P3: "P3 Disagreement Probe: Parallel-competitive. Runs fast probe a0; deliberates only on conflict.",
-      P4: "P4 Jev as Verifier: When Qwen overturns Jev, Jev audits whether reasoning is factually supported.",
-      P5: "P5 Blind-then-Reconcile: Qwen reasons blind, then audits reasoning seeing (a1, c) in a second turn.",
+      P1: "P1 Cascade: Default-interventionist LangGraph flow; deliberates with fixed budget when c < tau.",
+      P2: "P2 Budgeted: Metacognitive EVC allocation B*(c, task) via LangGraph router.",
+      P3: "P3 Disagreement Probe: Parallel-competitive. Runs B=0 non-thinking probe; deliberates only on conflict.",
+      P4: "P4 Verifier: When System 2 overturns System 1, P4 guardrail audits the trace and reverts hallucinations.",
+      P5: "P5 Blind-then-Reconcile: System 2 reasons blind, then audits its trace seeing (a1, c) in a second turn.",
+      P6: "P6 Tiered: 0-token Dual-S1 conflict gate + Tiered System 2 + Verifier.",
+      P7: "P7 Nemotron LangGraph: Dual-S1 (Nemotron + Laya) 0-token gate → EVC Router → Nemotron Nano/Super/Ultra → Safety 4B Verifier → Langfuse Score.",
     };
     if (helpEl) helpEl.textContent = desc[p] || "";
   }
 
   // Load Status
-  fetch("/api/status")
+  function loadStatus() {
+    fetch("/api/status")
+      .then(r => r.json())
+      .then(status => {
+        const lgText = document.getElementById("lgText");
+        const lfDot = document.getElementById("lfDot");
+        const lfText = document.getElementById("lfText");
+        const nemText = document.getElementById("nemText");
+
+        if (lgText && status.langgraph) {
+          lgText.textContent = `LangGraph: Active (${status.langgraph.checkpointer})`;
+        }
+
+        if (lfText && status.langfuse) {
+          if (status.langfuse.live_configured) {
+            lfDot.className = "status-dot";
+            lfText.textContent = `Langfuse: Live Cloud (${status.langfuse.traces_recorded} traces)`;
+          } else {
+            lfDot.className = "status-dot secondary";
+            lfText.textContent = `Langfuse: Local Telemetry (${status.langfuse.traces_recorded} traces)`;
+          }
+        }
+
+        if (nemText && status.nemotron) {
+          if (status.nemotron.local_server_online) {
+            nemText.textContent = "Nemotron: Local Server Live";
+          } else if (status.nemotron.nim_api_configured) {
+            nemText.textContent = "Nemotron: NVIDIA NIM Live";
+          } else if (status.nemotron.local_gguf_detected) {
+            nemText.textContent = `Nemotron-3-Nano: Installed (${status.nemotron.local_gguf_size_gb} GB)`;
+          } else {
+            nemText.textContent = "Nemotron: Emulator Mode";
+          }
+        }
+      })
+      .catch(() => {});
+  }
+  loadStatus();
+
+  // Load Nemotron Catalog & LangGraph Topology
+  fetch("/api/nemotron/catalog")
     .then(r => r.json())
-    .then(status => {
-      const s1Dot = document.getElementById("s1Dot");
-      const s1Text = document.getElementById("s1Text");
-      const s2Dot = document.getElementById("s2Dot");
-      const s2Text = document.getElementById("s2Text");
-
-      if (status.system1.configured) {
-        s1Dot.className = "status-dot";
-        s1Text.textContent = `Jev: Online (${status.system1.model})`;
-      } else {
-        s1Dot.className = "status-dot secondary";
-        s1Text.textContent = "Jev: Offline / Mock";
+    .then(cat => {
+      const banner = document.getElementById("nemotronLocalBanner");
+      const tbody = document.getElementById("nemotronCatalogBody");
+      if (banner) {
+        const loc = cat.local_installation;
+        banner.innerHTML = loc.gguf_detected
+          ? `✅ <b>Local Nemotron Detected on PC:</b> <code>${loc.gguf_path}</code> (${loc.gguf_size_gb} GB) · NVIDIA NIM API Key: <b>${cat.nvidia_nim.api_key_configured ? "Configured" : "Not Set (Calibrated Fallback Active)"}</b>`
+          : `Local GGUF not detected at default path · NVIDIA NIM API Key: <b>${cat.nvidia_nim.api_key_configured ? "Configured" : "Not Set"}</b>`;
       }
-
-      if (status.system2.online) {
-        s2Dot.className = "status-dot";
-        s2Text.textContent = "Qwen3-8B: Online (RTX 3070 GPU)";
-      } else {
-        s2Dot.className = "status-dot secondary";
-        s2Text.textContent = "Qwen3-8B: Mock Engine";
+      if (tbody && cat.models) {
+        tbody.innerHTML = "";
+        cat.models.forEach(m => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td><span class="stage-badge" style="background: rgba(118,185,0,0.16); color: #a3e635;">${m.tier}</span></td>
+            <td style="font-weight: 600; color: #fff;">${m.role}</td>
+            <td style="font-family: var(--font-mono); color: var(--accent-cyan); font-size: 12px;">${m.model_id}</td>
+            <td style="color: var(--text-muted); font-size: 12px;">${m.architecture}</td>
+            <td>${m.installed_locally ? '<span class="badge-pass">INSTALLED LOCAL</span>' : '<span style="font-size:11px; color:var(--text-dim);">NIM / Cloud</span>'}</td>
+          `;
+          tbody.appendChild(tr);
+        });
       }
     })
     .catch(() => {});
 
+  fetch("/api/graph")
+    .then(r => r.json())
+    .then(topo => {
+      const nodesBox = document.getElementById("graphNodesList");
+      const mermaidBox = document.getElementById("mermaidSourceBox");
+      if (nodesBox && topo.nodes) {
+        nodesBox.innerHTML = "";
+        topo.nodes.forEach(n => {
+          const chip = document.createElement("span");
+          chip.className = "path-node-chip";
+          chip.textContent = n.id;
+          chip.title = n.label;
+          nodesBox.appendChild(chip);
+        });
+      }
+      if (mermaidBox && topo.mermaid) {
+        mermaidBox.textContent = topo.mermaid;
+      }
+    })
+    .catch(() => {});
+
+  function loadTraces() {
+    fetch("/api/traces?limit=20")
+      .then(r => r.json())
+      .then(data => {
+        const info = document.getElementById("langfuseModeInfo");
+        const list = document.getElementById("tracesList");
+        if (info && data.langfuse_status) {
+          info.textContent = `Mode: ${data.langfuse_status.mode} · Recorded Traces: ${data.langfuse_status.traces_recorded} · Release: ${data.langfuse_status.release}`;
+        }
+        if (!list) return;
+        if (!data.traces || data.traces.length === 0) {
+          list.innerHTML = '<span style="font-size: 12px; color: var(--text-dim);">No traces recorded yet. Run a query in the Cognitive Controller tab.</span>';
+          return;
+        }
+        list.innerHTML = "";
+        data.traces.forEach(t => {
+          const scoresStr = Object.entries(t.scores || {})
+            .map(([k, v]) => `${k}=${v.value}`)
+            .join(" · ");
+          const card = document.createElement("div");
+          card.className = "stage-card";
+          card.style.padding = "12px 14px";
+          card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <b style="color:#fff; font-size:13px; font-family:var(--font-mono);">${t.name}</b>
+              <span style="font-size:11px; font-family:var(--font-mono); color:var(--accent-emerald);">${t.latency_ms}ms · ${t.spans.length} spans</span>
+            </div>
+            <div style="font-size:11px; font-family:var(--font-mono); color:var(--accent-cyan); margin-bottom:4px;">
+              Trace: ${t.trace_id.slice(0, 16)}… | Path: ${(t.graph_path || []).join(" → ")}
+            </div>
+            <div style="font-size:11px; color:var(--text-muted);">${scoresStr || "No scores"}</div>
+          `;
+          list.appendChild(card);
+        });
+      })
+      .catch(() => {});
+  }
+
+  const refreshBtn = document.getElementById("refreshTracesBtn");
+  if (refreshBtn) refreshBtn.addEventListener("click", loadTraces);
+
   // Load Domains
-  let domainsData = {};
   fetch("/api/domains")
     .then(r => r.json())
-    .then(data => {
-      domainsData = data;
-      renderDomainsGrid(data);
-    });
+    .then(data => renderDomainsGrid(data));
 
   function renderDomainsGrid(domains) {
     const container = document.getElementById("domainsGrid");
@@ -91,7 +233,6 @@ document.addEventListener("DOMContentLoaded", () => {
       `;
       card.addEventListener("click", () => {
         loadPresetQuery(d.sample_queries[0], key);
-        // Switch to playground tab
         document.querySelector('[data-tab="playgroundTab"]').click();
       });
       container.appendChild(card);
@@ -106,7 +247,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("taskDomain").value = domainKey;
   }
 
-  // Load Replications Data (Table 3 & Table 5)
+  // Load Replications Data (Table 6 & Table 9)
   fetch("/api/replications")
     .then(r => r.json())
     .then(data => {
@@ -168,7 +309,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const options = optionsRaw.split(",").map(o => o.trim()).filter(Boolean);
 
     runBtn.disabled = true;
-    runBtn.innerHTML = `<span class="status-dot"></span> Processing Cognitive Pipeline...`;
+    runBtn.innerHTML = `<span class="status-dot"></span> Executing LangGraph Workflow...`;
 
     fetch("/api/query", {
       method: "POST",
@@ -178,38 +319,81 @@ document.addEventListener("DOMContentLoaded", () => {
         question,
         options,
         pattern: selectedPattern,
+        system1_provider: selectedProvider,
+        system2_provider: selectedS2,
         tau,
         use_mock: useMock,
         task,
         probe: selectedPattern === "P3",
         reconcile: selectedPattern === "P5",
-        verify: selectedPattern === "P4",
+        verify: selectedPattern === "P4" || selectedPattern === "P6" || selectedPattern === "P7",
       }),
     })
       .then(r => r.json())
       .then(res => {
         renderPipelineResults(res);
+        loadStatus();
       })
       .catch(err => {
         alert("Error executing query: " + err.message);
       })
       .finally(() => {
         runBtn.disabled = false;
-        runBtn.innerHTML = `⚡ Execute Dual-Process Decision`;
+        runBtn.innerHTML = `⚡ Execute LangGraph Workflow`;
       });
   });
 
   function renderPipelineResults(res) {
-    // Stage 1 Jev
-    const s1Choice = document.getElementById("s1Choice");
-    const s1Conf = document.getElementById("s1Conf");
-    const s1Latency = document.getElementById("s1Latency");
+    // LangGraph Path & Langfuse Trace
+    const chipsContainer = document.getElementById("graphPathChips");
+    const traceBadge = document.getElementById("traceBadge");
+    if (chipsContainer && res.langgraph && res.langgraph.graph_path) {
+      chipsContainer.innerHTML = "";
+      res.langgraph.graph_path.forEach((node, idx) => {
+        const span = document.createElement("span");
+        span.className = "path-node-chip active";
+        span.textContent = node;
+        chipsContainer.appendChild(span);
+        if (idx < res.langgraph.graph_path.length - 1) {
+          const arr = document.createElement("span");
+          arr.style.color = "var(--text-dim)";
+          arr.textContent = "→";
+          chipsContainer.appendChild(arr);
+        }
+      });
+    }
+    if (traceBadge && res.langfuse) {
+      traceBadge.textContent = `Langfuse Trace: ${(res.langfuse.trace_id || "").slice(0, 14)}…`;
+    }
+
+    // Stage 1 Dynamic Branding
+    const s1StageBadge = document.getElementById("s1StageBadge");
+    const prov = (res.system1.provider || selectedProvider).toLowerCase();
+    if (s1StageBadge) {
+      if (prov.includes("nemotron")) {
+        s1StageBadge.textContent = `Stage 1 · NVIDIA Nemotron (${res.system1.model || prov})`;
+        s1StageBadge.style.background = "rgba(118, 185, 0, 0.16)";
+        s1StageBadge.style.color = "#a3e635";
+      } else if (prov === "laya") {
+        s1StageBadge.textContent = "Stage 1 · Fast Decision (Laya AI Open-Source)";
+        s1StageBadge.style.background = "rgba(52, 211, 153, 0.15)";
+        s1StageBadge.style.color = "var(--accent-emerald)";
+      } else if (prov.includes("ensemble")) {
+        s1StageBadge.textContent = "Stage 1 · Dual Ensemble (Jev + Laya)";
+        s1StageBadge.style.background = "rgba(129, 140, 248, 0.15)";
+        s1StageBadge.style.color = "var(--accent-indigo)";
+      } else {
+        s1StageBadge.textContent = "Stage 1 · Fast Heuristic (TypeSafe Jev)";
+        s1StageBadge.style.background = "rgba(56, 189, 248, 0.15)";
+        s1StageBadge.style.color = "var(--accent-cyan)";
+      }
+    }
+
+    document.getElementById("s1Choice").textContent = res.system1.action;
+    document.getElementById("s1Conf").textContent = `${Math.round(res.system1.confidence * 100)}%`;
+    document.getElementById("s1Latency").textContent = `${res.system1.latency.toFixed(3)}s`;
+
     const s1ProbList = document.getElementById("s1ProbList");
-
-    s1Choice.textContent = res.system1.action;
-    s1Conf.textContent = `${Math.round(res.system1.confidence * 100)}%`;
-    s1Latency.textContent = `${res.system1.latency.toFixed(3)}s`;
-
     s1ProbList.innerHTML = "";
     Object.entries(res.system1.probabilities).forEach(([opt, p]) => {
       const pct = Math.round(p * 100);
@@ -235,26 +419,32 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.getElementById("execMode").textContent = res.mode;
     document.getElementById("tokensSpent").textContent = res.tokens_spent;
-    document.getElementById("totalLatency").textContent = `${res.total_latency.toFixed(2)}s`;
+    document.getElementById("totalLatency").textContent = `${res.total_latency.toFixed(3)}s`;
 
-    // Stage 3 Qwen Deliberation / Fallback
+    // Stage 3 System 2 Deliberation
     const s2Choice = document.getElementById("s2Choice");
     const s2Trace = document.getElementById("s2Trace");
+    const s2Badge = document.getElementById("s2StageBadge");
     const conformalEl = document.getElementById("conformalSet");
 
     if (res.system2) {
-      s2Choice.textContent = res.system2.action;
-      s2Trace.textContent = res.system2.reasoning_trace || "[No deliberation needed - Law of Least Effort]";
+      if (s2Badge) {
+        s2Badge.textContent = `Stage 3 · System 2 (${res.system2.model || res.system2.mode})`;
+      }
+      s2Choice.textContent = `${res.system2.action} (${res.system2.mode})`;
+      s2Trace.textContent = res.system2.reasoning_trace || "[No reasoning trace generated]";
     } else {
+      if (s2Badge) {
+        s2Badge.textContent = "Stage 3 · System 2 (Bypassed · Law of Least Effort)";
+      }
       s2Choice.textContent = "[Not invoked - Heuristic Act]";
-      s2Trace.textContent = `Law of Least Effort: Jev confidence (${res.system1.confidence}) >= tau (${document.getElementById("tauThreshold").value}). Immediate heuristic release.`;
+      s2Trace.textContent = `Law of Least Effort: System 1 confidence (${res.system1.confidence}) >= tau (${document.getElementById("tauThreshold").value}). Immediate heuristic release via LangGraph act_release node.`;
     }
 
     if (res.conformal_set) {
       conformalEl.textContent = `{ ${res.conformal_set.join(", ")} }`;
     }
 
-    // Final Action Box
     document.getElementById("finalReleasedAction").textContent = res.action;
   }
 
@@ -263,12 +453,13 @@ document.addEventListener("DOMContentLoaded", () => {
   if (evalBtn) {
     evalBtn.addEventListener("click", () => {
       evalBtn.disabled = true;
-      evalBtn.textContent = "Running Pre-Registered Harness...";
+      evalBtn.textContent = "Running LangGraph + Langfuse Evaluation...";
 
-      fetch("/api/evaluate?samples=20", { method: "POST" })
+      fetch(`/api/evaluate?samples=20&system1_provider=${encodeURIComponent(selectedProvider)}&system2_provider=${encodeURIComponent(selectedS2)}`, { method: "POST" })
         .then(r => r.json())
         .then(res => {
           renderEvaluationResults(res);
+          loadStatus();
         })
         .finally(() => {
           evalBtn.disabled = false;
@@ -303,13 +494,11 @@ document.addEventListener("DOMContentLoaded", () => {
       listEl.appendChild(card);
     });
 
-    // Escalation identity check
     const esc = res.escalation_identity;
     document.getElementById("escIdentityDiff").textContent = `${esc.diff_machine_precision} (Precision Holds: ${esc.identity_holds})`;
     document.getElementById("escMZ").textContent = esc.M_Z.toFixed(3);
     document.getElementById("escWinMargin").textContent = (esc.win_margin || 0).toFixed(3);
 
-    // Paired decomposition check
     const decomp = res.paired_decomposition;
     document.getElementById("decompDiff").textContent = `${decomp.diff_machine_precision} (Precision Holds: ${decomp.identity_holds})`;
     document.getElementById("decompStableZero").textContent = `${decomp.stable_contribution_zero}`;

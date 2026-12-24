@@ -23,11 +23,13 @@ class JevClient:
         use_mock: bool = False,
         base_url: Optional[str] = None,
         default_model: Optional[str] = None,
+        fallback_to_mock: bool = False,
     ):
         self.api_key = api_key or config.typesafe_api_key
         self.use_mock = use_mock
         self.base_url = base_url or config.typesafe_base_url
         self.default_model = default_model or config.typesafe_default_model
+        self.fallback_to_mock = fallback_to_mock
         self._sdk_client: Optional[Any] = None
 
     def _get_sdk_client(self) -> Any:
@@ -45,19 +47,22 @@ class JevClient:
         self,
         query: Query,
         auxiliary_task_question: Optional[Tuple[str, List[str]]] = None,
+        fallback_to_mock: Optional[bool] = None,
     ) -> JevResponse:
         """
         Evaluate a query with System 1.
         Optionally answers an auxiliary task question in the same API call.
         """
+        allow_fallback = self.fallback_to_mock if fallback_to_mock is None else fallback_to_mock
         if self.use_mock or not self.api_key or TypeSafeClient is None:
             return self._mock_judge(query, auxiliary_task_question)
 
         try:
             return self._live_judge(query, auxiliary_task_question)
-        except Exception:
-            # Fallback to calibrated mock emulator if network or API error occurs
-            return self._mock_judge(query, auxiliary_task_question)
+        except Exception as e:
+            if allow_fallback:
+                return self._mock_judge(query, auxiliary_task_question)
+            raise e
 
     def _live_judge(
         self,
@@ -101,6 +106,8 @@ class JevClient:
             probabilities=probabilities,
             latency=latency,
             task_label=task_label,
+            provider="jev",
+            model=self.default_model,
             raw={"choice": choice_ans.choice, "probabilities": probabilities},
         )
 
@@ -161,6 +168,8 @@ class JevClient:
             probabilities=probs,
             latency=latency,
             task_label=task_label,
+            provider="jev",
+            model=f"{self.default_model}-emulator",
             raw={"mock": True},
         )
 

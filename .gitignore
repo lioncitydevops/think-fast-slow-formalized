@@ -6,6 +6,7 @@
 # Python Bytecode & Cache
 __pycache__/
 *.py[cod]
+.langgraph_checkpoints.sqlite*
 *$py.class
 *.so
 .Python

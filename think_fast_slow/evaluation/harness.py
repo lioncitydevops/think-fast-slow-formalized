@@ -5,8 +5,9 @@ import numpy as np
 
 from ..core.types import Query, ControllerResult, DecisionBand
 from ..core.constants import TASK_BOOLQ, TASK_GSM8K, TASK_CRT
-from ..system1.jev_client import JevClient
-from ..system2.qwen_client import QwenClient
+from ..system1 import JevClient, LayaClient, EnsembleSystem1Client, get_system1_client, System1Client
+from ..system2 import QwenClient, NemotronTieredSystem2Client, get_system2_client, System2Client
+from ..observability.langfuse_manager import get_langfuse_manager
 from ..metacognition.escalation import compute_escalation_identity
 from ..metacognition.act_band import certify_act_threshold, clopper_pearson_upper
 from ..metacognition.paired_transitions import compute_paired_transition_decomposition
@@ -33,13 +34,28 @@ class EvaluationHarness:
     """
     def __init__(
         self,
-        jev_client: Optional[JevClient] = None,
-        qwen_client: Optional[QwenClient] = None,
+        jev_client: Optional[System1Client] = None,
+        qwen_client: Optional[System2Client] = None,
         use_mock: bool = False,
+        system1_client: Optional[System1Client] = None,
+        system1_provider: str = "nemotron",
+        system2_client: Optional[System2Client] = None,
+        system2_provider: str = "nemotron",
     ):
-        self.jev = jev_client or JevClient(use_mock=use_mock)
-        self.qwen = qwen_client or QwenClient(use_mock=use_mock)
+        self.system1 = (
+            system1_client
+            or jev_client
+            or get_system1_client(provider=system1_provider, use_mock=use_mock, fallback_to_mock=True)
+        )
+        self.jev = self.system1  # Backward compatibility alias
+        self.qwen = (
+            system2_client
+            or qwen_client
+            or get_system2_client(provider=system2_provider, use_mock=use_mock)
+        )
         self.use_mock = use_mock
+        self.system1_provider = system1_provider
+        self.system2_provider = system2_provider
 
     def run_full_suite(
         self,
@@ -245,6 +261,9 @@ class EvaluationHarness:
         })
 
         results = {
+            "framework": "LangGraph + Langfuse + NVIDIA Nemotron",
+            "system1_provider": self.system1_provider,
+            "system2_provider": self.system2_provider,
             "certified_tau": float(certified_tau),
             "patterns": pattern_metrics,
             "escalation_identity": esc_identity,
@@ -258,5 +277,11 @@ class EvaluationHarness:
             "table_3_replication": replicate_table_6(),
             "table_5_replication": replicate_table_9(n_samples=5000),
         }
+
+        trace_id = get_langfuse_manager().log_evaluation_suite(
+            suite_name=f"section8_{self.system1_provider}_{self.system2_provider}",
+            results=results,
+        )
+        results["langfuse_trace_id"] = trace_id
 
         return results

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Thinking, Fast and Slow, Formalized | Jev & Qwen3-8B Controller</title>
+  <title>Thinking, Fast and Slow v2.0 | LangGraph × Langfuse × NVIDIA Nemotron</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -16,18 +16,22 @@
       <div class="brand-wrapper">
         <div class="logo-icon">Ψ</div>
         <div class="brand-title">
-          <h1>Thinking, Fast and Slow, Formalized</h1>
-          <p>Dual-Process Decision Model Pairing TypeSafe Jev (System 1) & Qwen3-8B (System 2) · NUS (2026)</p>
+          <h1>Thinking, Fast and Slow, Formalized <span style="font-size: 13px; color: var(--accent-emerald); -webkit-text-fill-color: var(--accent-emerald);">v2.0</span></h1>
+          <p>LangGraph StateGraph · Langfuse Observability · NVIDIA Nemotron Multi-Model Suite (Decision / Nano / Super / Ultra / Safety)</p>
         </div>
       </div>
       <div class="system-status-pills">
-        <div class="status-pill" id="s1Status">
-          <span class="status-dot" id="s1Dot"></span>
-          <span id="s1Text">Jev: Connecting...</span>
+        <div class="status-pill" id="lgStatus">
+          <span class="status-dot" id="lgDot"></span>
+          <span id="lgText">LangGraph: 9-Node Graph</span>
         </div>
-        <div class="status-pill" id="s2Status">
-          <span class="status-dot secondary" id="s2Dot"></span>
-          <span id="s2Text">Qwen3-8B: Connecting...</span>
+        <div class="status-pill" id="lfStatus">
+          <span class="status-dot secondary" id="lfDot"></span>
+          <span id="lfText">Langfuse: Connecting...</span>
+        </div>
+        <div class="status-pill" id="nemStatus">
+          <span class="status-dot" id="nemDot" style="background: #76b900; box-shadow: 0 0 10px #76b900;"></span>
+          <span id="nemText">Nemotron: Checking...</span>
         </div>
       </div>
     </header>
@@ -35,9 +39,10 @@
     <!-- Navigation Tabs -->
     <nav class="nav-tabs">
       <button class="tab-btn active" data-tab="playgroundTab">⚡ Cognitive Controller</button>
+      <button class="tab-btn" data-tab="observabilityTab">🕸️ LangGraph &amp; Langfuse</button>
       <button class="tab-btn" data-tab="domainsTab">🏢 Table 8 Domains (7 Profiles)</button>
-      <button class="tab-btn" data-tab="proofsTab">📐 Table 11 Proofs & Hypotheses</button>
-      <button class="tab-btn" data-tab="replicationsTab">📊 Paper Replications (Tables 6 & 9)</button>
+      <button class="tab-btn" data-tab="proofsTab">📐 Table 11 Proofs &amp; Hypotheses</button>
+      <button class="tab-btn" data-tab="replicationsTab">📊 Paper Replications (Tables 6 &amp; 9)</button>
     </nav>
 
     <!-- Tab 1: Playground -->
@@ -46,7 +51,29 @@
         <!-- Left: Query & Controller Controls -->
         <div class="glass-card">
           <div class="card-header">
-            <h2>Query State & Parameters</h2>
+            <h2>Query State &amp; Parameters</h2>
+          </div>
+
+          <div class="form-group">
+            <label>System 1 Fast Decision Engine</label>
+            <div class="provider-selector-grid" style="grid-template-columns: repeat(2, 1fr);">
+              <div class="provider-chip active" data-provider="nemotron_ensemble">🟢 Nemotron + Laya (Dual S1)</div>
+              <div class="provider-chip" data-provider="nemotron">💚 Nemotron Decision / Nano</div>
+              <div class="provider-chip" data-provider="laya">⚡ Laya AI (Open-Weights)</div>
+              <div class="provider-chip" data-provider="jev">☁️ TypeSafe Jev</div>
+            </div>
+            <p id="providerHelp" style="font-size: 11px; color: var(--text-dim); margin-top: 6px;">
+              Dual System 1 Ensemble: NVIDIA Nemotron (Decision 8B / Local Nano 30B-A3B non-thinking) + Laya AI consensus gate.
+            </p>
+          </div>
+
+          <div class="form-group">
+            <label>System 2 Reasoning Engine</label>
+            <div class="s2-selector-grid">
+              <div class="s2-chip active" data-s2="nemotron">💚 Nemotron Tiered (Nano→Super→Ultra)</div>
+              <div class="s2-chip" data-s2="tiered">🔄 Tiered (8B + Frontier)</div>
+              <div class="s2-chip" data-s2="qwen">🧠 Qwen3-8B</div>
+            </div>
           </div>
 
           <div class="form-group">
@@ -78,16 +105,18 @@
           </div>
 
           <div class="form-group">
-            <label>Interaction Pattern (Section 6)</label>
-            <div class="pattern-selector-grid">
+            <label>Interaction Pattern (LangGraph Workflow)</label>
+            <div class="pattern-selector-grid" style="grid-template-columns: repeat(4, 1fr);">
               <div class="pattern-chip" data-pattern="P1">P1 Cascade</div>
               <div class="pattern-chip" data-pattern="P2">P2 Budget</div>
-              <div class="pattern-chip active" data-pattern="P3">P3 Probe</div>
+              <div class="pattern-chip" data-pattern="P3">P3 Probe</div>
               <div class="pattern-chip" data-pattern="P4">P4 Verifier</div>
               <div class="pattern-chip" data-pattern="P5">P5 Reconcile</div>
+              <div class="pattern-chip" data-pattern="P6">P6 Tiered</div>
+              <div class="pattern-chip active" data-pattern="P7" style="grid-column: span 2;">P7 Nemotron LangGraph</div>
             </div>
             <p id="patternHelp" style="font-size: 11px; color: var(--accent-cyan); margin-top: 6px;">
-              P3 Disagreement Probe: Parallel-competitive. Runs fast probe a0; deliberates only on conflict.
+              P7 Nemotron LangGraph: Dual-S1 (Nemotron + Laya) 0-token gate → EVC Router → Nemotron Nano/Super/Ultra → Safety 4B Verifier → Langfuse Score.
             </p>
           </div>
 
@@ -103,7 +132,7 @@
           </div>
 
           <button id="runQueryBtn" class="btn-primary">
-            ⚡ Execute Dual-Process Decision
+            ⚡ Execute LangGraph Workflow
           </button>
         </div>
 
@@ -136,12 +165,23 @@
                 <div id="conformalSet" style="font-family: var(--font-mono); font-size: 13px; color: var(--accent-purple);">-</div>
               </div>
             </div>
+
+            <!-- LangGraph Execution Path & Langfuse Trace Strip -->
+            <div class="trace-strip" id="graphPathStrip">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <span style="font-size: 11px; color: var(--text-dim); text-transform: uppercase; font-family: var(--font-mono);">LangGraph Traversed Path</span>
+                <span id="traceBadge" style="font-size: 11px; font-family: var(--font-mono); color: var(--accent-amber);">Langfuse Trace: —</span>
+              </div>
+              <div class="path-chips" id="graphPathChips">
+                <span class="path-node-chip">Awaiting execution...</span>
+              </div>
+            </div>
           </div>
 
-          <!-- Stage 1 Card: Jev Heuristic Response -->
+          <!-- Stage 1 Card: Fast Heuristic Response -->
           <div class="stage-card">
             <div class="stage-meta">
-              <span class="stage-badge">Stage 1 · Fast Heuristic (Jev)</span>
+              <span class="stage-badge" id="s1StageBadge">Stage 1 · System 1 (NVIDIA Nemotron + Laya)</span>
               <span style="font-size: 12px; color: var(--text-muted);" id="s1Latency">0.00s</span>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px;">
@@ -160,44 +200,86 @@
           <!-- Stage 2 / Stage 3 Card: Deliberation or Fallback -->
           <div class="stage-card stage3">
             <div class="stage-meta">
-              <span class="stage-badge" style="background: rgba(192, 132, 252, 0.15); color: var(--accent-purple);">
-                Stage 3 · Effortful Reasoning (Qwen3-8B)
+              <span class="stage-badge" id="s2StageBadge" style="background: rgba(118, 185, 0, 0.16); color: #a3e635;">
+                Stage 3 · Effortful Reasoning (NVIDIA Nemotron Tiered S2)
               </span>
               <span style="font-size: 12px; color: var(--text-muted);" id="delibActionTitle">Deliberation Trace</span>
             </div>
             <div style="font-size: 16px; font-weight: 700; color: #fff; margin-bottom: 10px;">
               Deliberated Result: <span id="s2Choice" style="color: var(--accent-purple);">-</span>
             </div>
-            <div class="thinking-trace-box" id="s2Trace">[Reasoning trace and thinking tokens will stream here]</div>
+            <div class="thinking-trace-box" id="s2Trace">[Reasoning trace and thinking tokens will appear here]</div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Tab 2: Domain Applications -->
+    <!-- Tab 2: LangGraph & Langfuse Observability -->
+    <section id="observabilityTab" class="tab-pane">
+      <div class="glass-card" style="margin-bottom: 24px;">
+        <div class="card-header">
+          <h2>NVIDIA Nemotron Multi-Model Suite &amp; Local PC Inventory</h2>
+          <a href="https://developer.nvidia.com/topics/ai/nemotron" target="_blank" style="font-size: 12px; color: #a3e635; text-decoration: none; font-family: var(--font-mono);">developer.nvidia.com/topics/ai/nemotron ↗</a>
+        </div>
+        <p id="nemotronLocalBanner" style="color: var(--text-muted); font-size: 13px; margin-bottom: 16px;">Loading NVIDIA Nemotron catalog...</p>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Tier</th>
+              <th>Role in Dual-Process Graph</th>
+              <th>Model ID</th>
+              <th>Architecture</th>
+              <th>Local Status</th>
+            </tr>
+          </thead>
+          <tbody id="nemotronCatalogBody"></tbody>
+        </table>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 24px;">
+        <div class="glass-card">
+          <div class="card-header">
+            <h2>Compiled LangGraph StateGraph (9 Nodes)</h2>
+          </div>
+          <div id="graphNodesList" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;"></div>
+          <div class="thinking-trace-box" id="mermaidSourceBox" style="max-height: 280px;">Loading compiled Mermaid topology...</div>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-header">
+            <h2>Langfuse Traces &amp; Scores</h2>
+            <button id="refreshTracesBtn" class="btn-primary" style="width: auto; padding: 8px 14px; font-size: 12px;">↻ Refresh</button>
+          </div>
+          <p id="langfuseModeInfo" style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">Checking Langfuse telemetry...</p>
+          <div id="tracesList" style="display: flex; flex-direction: column; gap: 10px; max-height: 310px; overflow-y: auto;">
+            <span style="font-size: 12px; color: var(--text-dim);">Execute a query to inspect Langfuse spans, LangGraph paths, and quantitative scores.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Domain Applications -->
     <section id="domainsTab" class="tab-pane">
       <div class="glass-card" style="margin-bottom: 24px;">
-        <h2 style="font-family: var(--font-heading); margin-bottom: 8px;">Table 8 Applications in Service & Software Systems (7 Domains)</h2>
+        <h2 style="font-family: var(--font-heading); margin-bottom: 8px;">Table 8 Applications in Service &amp; Software Systems (7 Domains)</h2>
         <p style="color: var(--text-muted); font-size: 14px;">
           The formal dual-process controller fits services where many decisions are cheap to make, a minority deserve deliberation, and mistakes have asymmetric costs. Click any domain card below to load a scenario directly into the Cognitive Controller.
         </p>
       </div>
-      <div class="domains-grid" id="domainsGrid">
-        <!-- Populated via app.js -->
-      </div>
+      <div class="domains-grid" id="domainsGrid"></div>
     </section>
 
-    <!-- Tab 3: Proofs & Hypotheses -->
+    <!-- Tab 4: Proofs & Hypotheses -->
     <section id="proofsTab" class="tab-pane">
       <div class="glass-card" style="margin-bottom: 24px;">
         <div class="card-header">
-          <h2>Machine Precision Mathematical Proofs (Section 5 & 8)</h2>
+          <h2>Machine Precision Mathematical Proofs (Section 5 &amp; 8)</h2>
           <button id="runEvalBtn" class="btn-primary" style="width: auto; padding: 10px 18px;">
             Run Full Evaluation Suite
           </button>
         </div>
         <p style="color: var(--text-muted); font-size: 14px; margin-bottom: 20px;">
-          The identities of Proposition 5.1 and Proposition 5.4 are verified against mock systems with known properties to machine precision (&lt; 10⁻¹²), guaranteeing that the code computes what the paper defines.
+          The identities of Proposition 5.1 and Proposition 5.4 are verified to machine precision (&lt; 10⁻¹²) and logged as scored Langfuse evaluation traces.
         </p>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
           <div class="stage-card">
@@ -218,19 +300,19 @@
       </div>
 
       <div class="glass-card">
-        <h2 style="margin-bottom: 16px;">Table 11 Pre-Registered Hypotheses & Falsification Criteria</h2>
+        <h2 style="margin-bottom: 16px;">Table 11 Pre-Registered Hypotheses &amp; Falsification Criteria</h2>
         <div id="hypothesesList">
           <span style="font-size: 13px; color: var(--text-muted);">Click "Run Full Evaluation Suite" above to verify all 9 pre-registered hypotheses against benchmark datasets.</span>
         </div>
       </div>
     </section>
 
-    <!-- Tab 4: Paper Replications -->
+    <!-- Tab 5: Paper Replications -->
     <section id="replicationsTab" class="tab-pane">
       <div class="glass-card" style="margin-bottom: 24px;">
         <h2 style="margin-bottom: 12px;">Table 6: Optimal Budgets Under Five Return Curves</h2>
         <p style="color: var(--text-muted); font-size: 14px; margin-bottom: 16px;">
-          Numerical evaluation of Proposition 5.6 & 5.7 across reported return curves (r=0.1, γ=2, λβ=0.01, β=1024, ε=0.35). Band edges are nearly invariant; magnitudes and minimum effective budget move tenfold.
+          Numerical evaluation of Proposition 5.6 &amp; 5.7 across reported return curves (r=0.1, γ=2, λβ=0.01, β=1024, ε=0.35).
         </p>
         <table class="data-table">
           <thead>
@@ -239,7 +321,7 @@
               <th>Act (c ≥)</th>
               <th>Give Up (c ≤)</th>
               <th>Peak B* (tokens)</th>
-              <th>Min B* > 0</th>
+              <th>Min B* &gt; 0</th>
               <th>Kept Value %</th>
             </tr>
           </thead>
@@ -250,7 +332,7 @@
       <div class="glass-card">
         <h2 style="margin-bottom: 12px;">Table 9: Worked Example Under Three Prices of Thought</h2>
         <p style="color: var(--text-muted); font-size: 14px; margin-bottom: 16px;">
-          Binary triage service with c = 0.5 + 0.5·U, U ~ Beta(3, 1). Budgeted controller achieves 0.915 accuracy at ~1,000 tokens/query — higher accuracy than thinking on everything at a quarter of the tokens.
+          Binary triage service with c = 0.5 + 0.5·U, U ~ Beta(3, 1).
         </p>
         <table class="data-table">
           <thead>
