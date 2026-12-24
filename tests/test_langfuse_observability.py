@@ -44,7 +44,9 @@ def test_langfuse_prompt_registry_fallback():
         variables={"model": "nvidia/nemotron-3-super-120b-a12b", "budget": 2048, "options": "'Yes', 'No'"},
     )
     assert "nvidia/nemotron-3-super-120b-a12b" in rendered
-    assert "2048" in rendered
+    assert "'Yes', 'No'" in rendered
+    # Sec. 8.3 (23 Dec 2026): B is used only as the token cap and never shown in the prompt
+    assert "2048" not in rendered
 
 
 def test_controller_emits_langfuse_trace_and_scores():

@@ -150,8 +150,12 @@ class LayaClient:
         decision_ans = answers["decision"]
 
         action = decision_ans.get("choice") or decision_ans.get("action")
-        confidence = float(decision_ans.get("confidence", decision_ans.get("answer_confidence", 0.5)))
         probabilities = {k: float(v) for k, v in decision_ans.get("probabilities", {}).items()}
+        # Sec. 4 & 8.1: c = max_k p_k (probability of chosen option)
+        if probabilities:
+            confidence = float(probabilities.get(action, max(probabilities.values())))
+        else:
+            confidence = float(decision_ans.get("confidence", decision_ans.get("answer_confidence", 0.5)))
 
         task_label = None
         if auxiliary_task_question and "task" in answers:
@@ -202,8 +206,11 @@ class LayaClient:
 
         decision_ans = answers["decision"]
         action = decision_ans.get("choice") or decision_ans.get("action")
-        confidence = float(decision_ans.get("confidence", 0.5))
         probabilities = {k: float(v) for k, v in decision_ans.get("probabilities", {}).items()}
+        if probabilities:
+            confidence = float(probabilities.get(action, max(probabilities.values())))
+        else:
+            confidence = float(decision_ans.get("confidence", 0.5))
 
         task_label = None
         if auxiliary_task_question and "task" in answers:

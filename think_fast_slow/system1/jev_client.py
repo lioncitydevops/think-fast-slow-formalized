@@ -93,8 +93,13 @@ class JevClient:
 
         choice_ans = result.choices["decision"]
         action = choice_ans.choice
-        confidence = float(choice_ans.confidence)
         probabilities = {k: float(v) for k, v in choice_ans.probabilities.items()}
+        # Sec. 4 & 8.1 (23 Dec 2026): c = max_k p_k (probability of chosen option),
+        # NOT vendor's choice_ans.confidence = (max_k p_k - 1/K)/(1 - 1/K).
+        if probabilities:
+            confidence = float(probabilities.get(action, max(probabilities.values())))
+        else:
+            confidence = float(choice_ans.confidence)
 
         task_label = None
         if auxiliary_task_question and "task" in result.choices:
@@ -108,7 +113,11 @@ class JevClient:
             task_label=task_label,
             provider="jev",
             model=self.default_model,
-            raw={"choice": choice_ans.choice, "probabilities": probabilities},
+            raw={
+                "choice": choice_ans.choice,
+                "probabilities": probabilities,
+                "vendor_concentration": float(choice_ans.confidence),
+            },
         )
 
     def _mock_judge(

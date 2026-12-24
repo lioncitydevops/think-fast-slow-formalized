@@ -22,6 +22,10 @@ from ..evaluation.replications import (
     replicate_table_6,
     replicate_table_9,
 )
+from ..evaluation.confusion_matrices import (
+    compute_all_confusion_matrices,
+    replicate_table_13,
+)
 from ..observability.langfuse_manager import get_langfuse_manager
 from ..patterns import (
     DualProcessController,
@@ -288,10 +292,27 @@ def get_system_status() -> Dict[str, Any]:
 
 
 @app.get("/api/graph")
-def get_graph_topology() -> Dict[str, Any]:
-    """Return the live compiled LangGraph StateGraph topology and Mermaid diagram."""
-    ctrl = create_p7_nemotron_langgraph(use_mock=True)
+def get_graph_topology(probe: bool = True) -> Dict[str, Any]:
+    """Return the live compiled LangGraph StateGraph topology and Mermaid diagram (Sec. 8.3 & Table 12)."""
+    if probe:
+        ctrl = create_p3_probe(
+            system1=get_system1_client(provider="nemotron_ensemble", use_mock=True),
+            system2=get_system2_client(provider="nemotron", use_mock=True),
+        )
+    else:
+        ctrl = create_p7_nemotron_langgraph(use_mock=True)
     return ctrl.get_topology()
+
+
+@app.get("/api/confusion-matrices")
+def get_confusion_matrices() -> Dict[str, Any]:
+    """Return Sec. 8.4 four confusion matrices computed from the local call log + Table 13 replication."""
+    lf = get_langfuse_manager()
+    call_log = lf.get_call_log(limit=500)
+    return {
+        "live_call_log_matrices": compute_all_confusion_matrices(call_log),
+        "table_13_worked_example": replicate_table_13(n_samples=10000),
+    }
 
 
 @app.get("/api/traces")
@@ -390,14 +411,16 @@ def stream_query(req: QueryRequest):
 
 @app.get("/api/replications")
 def get_replications() -> Dict[str, Any]:
-    """Return Table 6, Table 9, Figure 1, Figure 2, and Figure 4 data."""
+    """Return Table 6, Table 9, Table 13, Figure 1, Figure 2, and Figure 4 data."""
     t6 = replicate_table_6()
     t9 = replicate_table_9(n_samples=5000)
+    t13 = replicate_table_13(n_samples=10000)
     return {
         "table_3": t6,
         "table_6": t6,
         "table_5": t9,
         "table_9": t9,
+        "table_13": t13,
         "figure_1": generate_figure_1_data(),
         "figure_2": generate_figure_2_data(),
         "figure_4": generate_figure_4_data(),

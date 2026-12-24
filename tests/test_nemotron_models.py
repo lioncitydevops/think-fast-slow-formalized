@@ -145,8 +145,9 @@ def test_fastapi_langgraph_langfuse_nemotron_endpoints():
 
     r_graph = client.get("/api/graph")
     assert r_graph.status_code == 200
-    assert len(r_graph.json()["nodes"]) == 9
+    assert len(r_graph.json()["nodes"]) == 10
     assert "system1_decide" in r_graph.json()["mermaid"]
+    assert "probe_blind" in r_graph.json()["mermaid"]
 
     r_cat = client.get("/api/nemotron/catalog")
     assert r_cat.status_code == 200

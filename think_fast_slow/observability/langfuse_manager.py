@@ -15,6 +15,7 @@ Operates seamlessly in dual mode:
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 import uuid
@@ -53,7 +54,7 @@ DEFAULT_PROMPTS: Dict[str, str] = {
     ),
     "s2-blind-deliberate": (
         "You are an effortful System 2 reasoning model ({model}). "
-        "Your thinking token budget is capped at ~{budget} tokens. Deliberate rigorously step by step.\n"
+        "Deliberate rigorously step by step.\n"
         "Available options: {options}.\n"
         "Conclude your reasoning and on the final line output: Answer: <choice>"
     ),
@@ -109,6 +110,7 @@ class LocalTraceRecord:
     graph_path: List[str] = field(default_factory=list)
     trace_url: Optional[str] = None
     exported_to_langfuse: bool = False
+    prompt_hashes: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -127,6 +129,7 @@ class LocalTraceRecord:
             "graph_path": list(self.graph_path),
             "trace_url": self.trace_url,
             "exported_to_langfuse": self.exported_to_langfuse,
+            "prompt_hashes": dict(self.prompt_hashes),
         }
 
 
@@ -264,10 +267,32 @@ class LangfuseManager:
         self._lock = threading.Lock()
         self._local_traces: Deque[LocalTraceRecord] = deque(maxlen=max_local_traces)
         self._trace_index: Dict[str, LocalTraceRecord] = {}
+        self._call_log: Deque[Dict[str, Any]] = deque(maxlen=max_local_traces * 5)
         self._prompt_cache: Dict[str, str] = {}
         self._client: Optional[Any] = None
         self._client_init_attempted = False
         self._client_error: Optional[str] = None
+
+    def get_prompt_hashes(self) -> Dict[str, str]:
+        """Return SHA-256 hashes of all active prompt templates (Sec. 8.3 traceability)."""
+        hashes: Dict[str, str] = {}
+        for name, default_tpl in DEFAULT_PROMPTS.items():
+            tpl = self._prompt_cache.get(name, default_tpl)
+            hashes[name] = hashlib.sha256(tpl.encode("utf-8")).hexdigest()[:16]
+        return hashes
+
+    def append_call_log(self, entry: Dict[str, Any]) -> None:
+        """Append one structured call record (with trace_id and prompt_hashes) to the local log."""
+        enriched = dict(entry)
+        enriched.setdefault("prompt_hashes", self.get_prompt_hashes())
+        with self._lock:
+            self._call_log.append(enriched)
+
+    def get_call_log(self, limit: int = 500) -> List[Dict[str, Any]]:
+        """Return recent local call log records for offline replay & Sec. 8.4 confusion matrices."""
+        with self._lock:
+            items = list(self._call_log)[-limit:]
+        return items
 
     @property
     def is_live_configured(self) -> bool:
@@ -371,6 +396,7 @@ class LangfuseManager:
             input=input_data,
             trace_url=trace_url,
             exported_to_langfuse=client is not None,
+            prompt_hashes=self.get_prompt_hashes(),
         )
         session = TraceSession(manager=self, record=record, live_client=client)
 
@@ -522,7 +548,9 @@ class LangfuseManager:
             "environment": self.environment,
             "release": self.release,
             "traces_recorded": len(self._local_traces),
+            "call_log_entries": len(self._call_log),
             "registered_prompts": list(DEFAULT_PROMPTS.keys()),
+            "prompt_hashes": self.get_prompt_hashes(),
             "error": self._client_error,
         }
 

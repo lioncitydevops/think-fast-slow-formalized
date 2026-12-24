@@ -1,14 +1,53 @@
 """
-Typed LangGraph State Schema for the Formalized Dual-Process Cognitive Architecture.
+Typed LangGraph State Schemas for the Formalized Dual-Process Cognitive Architecture
+(Sec. 8.3 & Table 12 of Zhang & Lee, ASSE 2026, updated 23 Dec 2026).
 
-All state fields are kept JSON/msgpack-serializable so both MemorySaver and
-SqliteSaver checkpointers can snapshot, persist, and replay any execution thread.
+Structural blindness (Prop. 5.4) is enforced by LangGraph itself via narrow per-node
+input schemas (`BlindProbeInput`, `BlindThinkInput`, `BlindAuditInput`) that omit
+all System 1 fields (`s1_action`, `s1_confidence`, `s1_probabilities`, `s1_raw`).
 """
 
 from __future__ import annotations
 
 import operator
 from typing import Annotated, Any, Dict, List, Optional, TypedDict
+
+
+class BlindProbeInput(TypedDict, total=False):
+    """Narrow input schema for Step 2 (probe): query only — zero System 1 fields."""
+
+    query_id: str
+    text: str
+    question: str
+    options: List[str]
+    gold_answer: Optional[str]
+    task: str
+    query_metadata: Dict[str, Any]
+
+
+class BlindThinkInput(TypedDict, total=False):
+    """Narrow input schema for Step 4 (blind think): query and budget cap B only — zero System 1 fields."""
+
+    query_id: str
+    text: str
+    question: str
+    options: List[str]
+    gold_answer: Optional[str]
+    task: str
+    query_metadata: Dict[str, Any]
+    budget_allocated: int
+
+
+class BlindAuditInput(TypedDict, total=False):
+    """Narrow input schema for Step 3a (shadow audit): query only — zero System 1 fields."""
+
+    query_id: str
+    text: str
+    question: str
+    options: List[str]
+    gold_answer: Optional[str]
+    task: str
+    query_metadata: Dict[str, Any]
 
 
 class DualProcessState(TypedDict, total=False):
@@ -33,7 +72,7 @@ class DualProcessState(TypedDict, total=False):
     s1_model: str
     s1_raw: Dict[str, Any]
 
-    # --- Stage 2: Conflict Gate & Disagreement Probe ---
+    # --- Stage 2: Parallel Blind Probe & Conflict Gate ---
     conflict: bool
     conflict_reason: str
     probe_ran: bool
@@ -51,7 +90,7 @@ class DualProcessState(TypedDict, total=False):
     decision_band: str   # "ACT" | "DELIBERATE" | "GIVE_UP"
     route_reason: str
 
-    # --- Stage 4: System 2 Effortful Deliberation ---
+    # --- Stage 4: Blind System 2 Effortful Deliberation ---
     s2_action: Optional[str]
     s2_reasoning_trace: Optional[str]
     s2_budget_requested: int
@@ -73,8 +112,9 @@ class DualProcessState(TypedDict, total=False):
     verifier_unsupported_prob: float
     verifier_model: Optional[str]
 
-    # --- Fallbacks & Shadow Audit ---
+    # --- Fallbacks & Step 3a Shadow Audit ---
     shadow_audit_logged: bool
+    shadow_audit_action: Optional[str]
     expected_losses: Optional[Dict[str, float]]
     conformal_set: List[str]
 
@@ -87,7 +127,6 @@ class DualProcessState(TypedDict, total=False):
     model_used: str
     notes: Dict[str, Any]
 
-    # --- Reducers for Node Path & Event Stream ---
+    # --- Reducers for Parallel Node Paths & Event Stream ---
     graph_path: Annotated[List[str], operator.add]
     step_events: Annotated[List[Dict[str, Any]], operator.add]
-

@@ -1,30 +1,12 @@
 """
 Compiled LangGraph StateGraph Orchestrator for Think Fast, Slow (v2.0).
 
-Graph Topology (faithful to Algorithm 1 & Figure 3 of Zhang & Lee, ASSE 2026):
-
-    START
-      │
-      ▼
-  system1_decide          (Nemotron Decision / Nano / Laya / Jev / Ensemble)
-      │
-      ▼
-  conflict_gate           (0-token Dual-S1 Conflict Gate or B=0 Nano Probe)
-      │
-      ▼
-  metacognitive_router    (EVC B*(c, task) + GiveUp(c, B) check)
-      ├── "act"        ──▶ act_release ──────────────────────────┐
-      ├── "give_up"    ──▶ give_up_fallback ─────────────────────┤
-      └── "deliberate" ──▶ system2_deliberate (Nemotron Tiered)  │
-                              ├── "reconcile" ──▶ system2_reconcile
-                              │                     ├── "verify" ──▶ system1_verify ─┐
-                              │                     └── "finalize" ──────────────────┤
-                              ├── "verify"    ──▶ system1_verify ────────────────────┤
-                              └── "finalize"  ───────────────────────────────────────┤
-                                                                                     ▼
-                                                                             finalize_decision
-                                                                                     │
-                                                                                    END
+Faithful to Sec. 8.3, Table 12 & Fig. 3 of Zhang & Lee (ASSE 2026, 23 Dec 2026):
+- Parallel fan-out from START to `system1_decide` AND `probe_blind` (when `probe=True`)
+- Structural blindness enforced by LangGraph `input_schema` on `probe_blind` (`BlindProbeInput`)
+  and `system2_deliberate` (`BlindThinkInput`) so no System 1 field reaches a blind prompt
+- Checkpointing after every step (`MemorySaver` or `SqliteSaver`)
+- One Langfuse trace per run with Table 12 categorical/numeric scores & SHA-256 prompt hashes
 """
 
 from __future__ import annotations
@@ -50,7 +32,7 @@ from ..metacognition.fallbacks import ConformalPredictor
 from ..observability.langfuse_manager import LangfuseManager, get_langfuse_manager
 from ..system2.nemotron_client import NemotronSafetyVerifier
 from .nodes import build_cognitive_nodes
-from .state import DualProcessState
+from .state import BlindProbeInput, BlindThinkInput, DualProcessState
 
 try:
     from langgraph.checkpoint.sqlite import SqliteSaver
@@ -59,24 +41,27 @@ except Exception:  # pragma: no cover
 
 
 GRAPH_NODES_META: List[Dict[str, str]] = [
-    {"id": "system1_decide", "label": "System 1 · Fast Decision", "category": "system1"},
-    {"id": "conflict_gate", "label": "Conflict Gate / B=0 Probe", "category": "guardrail"},
+    {"id": "system1_decide", "label": "Step 1 · System 1 Decision", "category": "system1"},
+    {"id": "probe_blind", "label": "Step 2 · Parallel Blind Probe (B=0)", "category": "guardrail"},
+    {"id": "conflict_gate", "label": "Conflict Gate (S1 / Probe Join)", "category": "guardrail"},
     {"id": "metacognitive_router", "label": "Metacognitive EVC Router", "category": "metacognition"},
-    {"id": "act_release", "label": "Act Release (Least Effort)", "category": "act"},
-    {"id": "give_up_fallback", "label": "Give-Up Bayes & Conformal", "category": "fallback"},
-    {"id": "system2_deliberate", "label": "System 2 · Nemotron Tiered", "category": "system2"},
-    {"id": "system2_reconcile", "label": "P5 Blind-then-Reconcile", "category": "system2"},
-    {"id": "system1_verify", "label": "P4 Safety / S1 Verifier", "category": "guardrail"},
-    {"id": "finalize_decision", "label": "Finalize & Langfuse Score", "category": "observability"},
+    {"id": "act_release", "label": "Step 3 · Act Release (+ Audit q)", "category": "act"},
+    {"id": "give_up_fallback", "label": "Fallback · Bayes & Conformal", "category": "fallback"},
+    {"id": "system2_deliberate", "label": "Step 4 · Blind System 2 Think", "category": "system2"},
+    {"id": "system2_reconcile", "label": "Step 5 · P5 Reconcile (a1, c)", "category": "system2"},
+    {"id": "system1_verify", "label": "Step 6 · P4 Safety / S1 Verifier", "category": "guardrail"},
+    {"id": "finalize_decision", "label": "Finalize · Langfuse Scores & Log", "category": "observability"},
 ]
 
 GRAPH_EDGES_META: List[Dict[str, str]] = [
-    {"source": "__start__", "target": "system1_decide", "condition": "entry"},
-    {"source": "system1_decide", "target": "conflict_gate", "condition": "always"},
+    {"source": "__start__", "target": "system1_decide", "condition": "entry (parallel w/ probe)"},
+    {"source": "__start__", "target": "probe_blind", "condition": "entry (if P3 probe enabled)"},
+    {"source": "system1_decide", "target": "conflict_gate", "condition": "join"},
+    {"source": "probe_blind", "target": "conflict_gate", "condition": "join (BlindProbeInput)"},
     {"source": "conflict_gate", "target": "metacognitive_router", "condition": "always"},
     {"source": "metacognitive_router", "target": "act_release", "condition": "act (c >= tau)"},
     {"source": "metacognitive_router", "target": "give_up_fallback", "condition": "give_up (err > eps_g)"},
-    {"source": "metacognitive_router", "target": "system2_deliberate", "condition": "deliberate (B* > 0)"},
+    {"source": "metacognitive_router", "target": "system2_deliberate", "condition": "deliberate (BlindThinkInput)"},
     {"source": "act_release", "target": "finalize_decision", "condition": "always"},
     {"source": "give_up_fallback", "target": "finalize_decision", "condition": "always"},
     {"source": "system2_deliberate", "target": "system2_reconcile", "condition": "reconcile (P5)"},
@@ -121,6 +106,7 @@ class DualProcessGraph:
         self.system1_client = system1_client
         self.system2_client = system2_client
         self.pattern_name = pattern_name
+        self.probe_enabled = probe
         self.langfuse = langfuse_manager or get_langfuse_manager()
         self._sqlite_conn: Optional[sqlite3.Connection] = None
 
@@ -153,21 +139,27 @@ class DualProcessGraph:
         )
 
         builder = StateGraph(DualProcessState)
-        for node_name in (
-            "system1_decide",
-            "conflict_gate",
-            "metacognitive_router",
-            "act_release",
-            "give_up_fallback",
-            "system2_deliberate",
-            "system2_reconcile",
-            "system1_verify",
-            "finalize_decision",
-        ):
-            builder.add_node(node_name, nodes[node_name])
+        builder.add_node("system1_decide", nodes["system1_decide"])
+        if probe:
+            # Sec. 8.3: Step 2 probe runs in parallel with Step 1 under BlindProbeInput
+            builder.add_node("probe_blind", nodes["probe_blind"], input_schema=BlindProbeInput)
+        builder.add_node("conflict_gate", nodes["conflict_gate"])
+        builder.add_node("metacognitive_router", nodes["metacognitive_router"])
+        builder.add_node("act_release", nodes["act_release"])
+        builder.add_node("give_up_fallback", nodes["give_up_fallback"])
+        # Sec. 8.3: Step 4 blind think enforces structural blindness via BlindThinkInput
+        builder.add_node("system2_deliberate", nodes["system2_deliberate"], input_schema=BlindThinkInput)
+        builder.add_node("system2_reconcile", nodes["system2_reconcile"])
+        builder.add_node("system1_verify", nodes["system1_verify"])
+        builder.add_node("finalize_decision", nodes["finalize_decision"])
 
         builder.add_edge(START, "system1_decide")
-        builder.add_edge("system1_decide", "conflict_gate")
+        if probe:
+            builder.add_edge(START, "probe_blind")
+            builder.add_edge(["system1_decide", "probe_blind"], "conflict_gate")
+        else:
+            builder.add_edge("system1_decide", "conflict_gate")
+
         builder.add_edge("conflict_gate", "metacognitive_router")
 
         builder.add_conditional_edges(
@@ -216,6 +208,9 @@ class DualProcessGraph:
             pattern_name=self.pattern_name,
             started_perf=time.perf_counter(),
             tokens_spent=0,
+            probe_tokens=0,
+            s2_tokens_used=0,
+            reconcile_tokens=0,
             graph_path=[],
             step_events=[],
         )
@@ -311,6 +306,8 @@ class DualProcessGraph:
                 "thread_id": tid,
                 "checkpointer": self.checkpointer_type,
                 "pattern": self.pattern_name,
+                "parallel_probe": self.probe_enabled,
+                "structural_blindness": True,
             },
         ) as trace_session:
             run_config: Dict[str, Any] = {
@@ -362,7 +359,6 @@ class DualProcessGraph:
             for chunk in self.compiled.stream(init_state, config=run_config, stream_mode="updates"):
                 for node_name, update in chunk.items():
                     if isinstance(update, dict):
-                        # Accumulate list reducers cleanly
                         for k, v in update.items():
                             if k in ("graph_path", "step_events") and isinstance(v, list):
                                 merged[k] = list(merged.get(k, [])) + v
@@ -374,7 +370,8 @@ class DualProcessGraph:
                         "trace_id": trace_session.trace_id,
                         "thread_id": tid,
                         "update": {
-                            k: v for k, v in (update.items() if isinstance(update, dict) else [])
+                            k: v
+                            for k, v in (update.items() if isinstance(update, dict) else [])
                             if k not in ("step_events",)
                         },
                     }
@@ -408,9 +405,14 @@ class DualProcessGraph:
     def get_topology(self) -> Dict[str, Any]:
         """Return structured graph topology + live Mermaid source for UI visualization."""
         return {
-            "framework": "LangGraph StateGraph",
+            "framework": "LangGraph StateGraph (Sec. 8.3 & Table 12)",
             "checkpointer": self.checkpointer_type,
             "pattern": self.pattern_name,
+            "parallel_probe": self.probe_enabled,
+            "structural_blindness_schemas": {
+                "probe_blind": list(BlindProbeInput.__annotations__.keys()),
+                "system2_deliberate": list(BlindThinkInput.__annotations__.keys()),
+            },
             "nodes": GRAPH_NODES_META,
             "edges": GRAPH_EDGES_META,
             "mermaid": self.get_mermaid(),
@@ -423,4 +425,3 @@ class DualProcessGraph:
             except Exception:
                 pass
             self._sqlite_conn = None
-

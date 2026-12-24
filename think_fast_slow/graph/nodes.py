@@ -1,8 +1,16 @@
 """
-LangGraph Cognitive Node Implementations for Algorithm 1 (Zhang & Lee, ASSE 2026).
+LangGraph Cognitive Node Implementations for Algorithm 1 (Zhang & Lee, ASSE 2026,
+updated 23 Dec 2026 — Sec. 8.3 & Table 12).
 
-Each node is a pure LangGraph state transition function instrumented with
-nested Langfuse observations (`generation`, `guardrail`, `chain`, `span`, `evaluator`).
+Key structural properties enforced:
+- Step 1 (`system1_decide`) and Step 2 (`probe_blind`) declare independent inputs
+  and execute in PARALLEL when `probe=True`.
+- Step 2 (`probe_blind`), Step 3a (`shadow_audit`), and Step 4 (`system2_deliberate`)
+  use narrow LangGraph `input_schema` TypedDicts (`BlindProbeInput`, `BlindAuditInput`,
+  `BlindThinkInput`) so no System 1 field can enter any blind node.
+- Every step emits Table 12 Langfuse observations and categorical/numeric scores
+  (`a1`, `c`, `a0`, `band`, `B`, `b`, `verdict`, `action`), plus a local call log record
+  with `trace_id` and `prompt_hashes`.
 """
 
 from __future__ import annotations
@@ -21,7 +29,12 @@ from ..metacognition.effort_allocation import (
 )
 from ..metacognition.fallbacks import ConformalPredictor, compute_bayes_action
 from ..system2.nemotron_client import NemotronSafetyVerifier
-from .state import DualProcessState
+from .state import (
+    BlindAuditInput,
+    BlindProbeInput,
+    BlindThinkInput,
+    DualProcessState,
+)
 
 
 def _get_trace_session(run_config: Optional[RunnableConfig]) -> Optional[Any]:
@@ -30,7 +43,7 @@ def _get_trace_session(run_config: Optional[RunnableConfig]) -> Optional[Any]:
     return run_config.get("configurable", {}).get("trace_session")
 
 
-def _reconstruct_query(state: DualProcessState) -> Query:
+def _reconstruct_query(state: Dict[str, Any]) -> Query:
     return Query(
         id=state["query_id"],
         text=state["text"],
@@ -60,14 +73,17 @@ def build_cognitive_nodes(
     verify: bool = False,
     s1_conflict_gate: bool = False,
     safety_verifier: Optional[NemotronSafetyVerifier] = None,
-) -> Dict[str, Callable[[DualProcessState, RunnableConfig], Dict[str, Any]]]:
-    """Build all 9 LangGraph cognitive nodes bound to the configured dual-process components."""
+) -> Dict[str, Callable[..., Dict[str, Any]]]:
+    """Build all LangGraph cognitive nodes bound to the configured dual-process components."""
 
     conformal = conformal_predictor or ConformalPredictor()
-    verifier = safety_verifier or NemotronSafetyVerifier(fallback_s1=system1_client, use_mock=getattr(system1_client, "use_mock", False))
+    verifier = safety_verifier or NemotronSafetyVerifier(
+        fallback_s1=system1_client,
+        use_mock=getattr(system1_client, "use_mock", False),
+    )
 
     # ------------------------------------------------------------------
-    # Node 1: system1_decide (Algorithm 1, Step 1)
+    # Node 1: system1_decide (Table 12, Step 1 — parallel with probe_blind)
     # ------------------------------------------------------------------
     def system1_decide(state: DualProcessState, config: RunnableConfig) -> Dict[str, Any]:
         query = _reconstruct_query(state)
@@ -81,7 +97,7 @@ def build_cognitive_nodes(
                 name="system1_decide",
                 as_type="generation",
                 input_data={"question": query.question, "options": query.options, "task": query.task},
-                metadata={"stage": "System 1 Fast Heuristic"},
+                metadata={"stage": "System 1 Fast Decision", "step": 1},
             ) as s:
                 resp = _run()
                 s["model"] = resp.model or resp.provider
@@ -95,17 +111,20 @@ def build_cognitive_nodes(
         else:
             resp = _run()
 
+        # Sec. 4 & 8.1: c = probability of chosen option max_k p_k
+        probs = {k: float(v) for k, v in resp.probabilities.items()}
+        conf = float(probs.get(resp.action, max(probs.values()))) if probs else float(resp.confidence)
         task_label = resp.task_label or query.task or "general"
+
         return {
             "s1_action": resp.action,
-            "s1_confidence": float(resp.confidence),
-            "s1_probabilities": {k: float(v) for k, v in resp.probabilities.items()},
+            "s1_confidence": conf,
+            "s1_probabilities": probs,
             "s1_latency": float(resp.latency),
             "s1_task_label": task_label,
             "s1_provider": resp.provider,
             "s1_model": resp.model or resp.provider,
             "s1_raw": resp.raw if isinstance(resp.raw, dict) else {},
-            "tokens_spent": 0,
             "graph_path": ["system1_decide"],
             "step_events": [
                 {
@@ -113,14 +132,63 @@ def build_cognitive_nodes(
                     "provider": resp.provider,
                     "model": resp.model or resp.provider,
                     "action": resp.action,
-                    "confidence": round(float(resp.confidence), 4),
+                    "confidence": round(conf, 4),
                     "latency_s": round(float(resp.latency), 4),
                 }
             ],
         }
 
     # ------------------------------------------------------------------
-    # Node 2: conflict_gate (Algorithm 1, Steps 2, 2b, 3)
+    # Node 2a: probe_blind (Table 12, Step 2 — parallel with Step 1, BlindProbeInput)
+    # ------------------------------------------------------------------
+    def probe_blind(state: BlindProbeInput, config: RunnableConfig) -> Dict[str, Any]:
+        # Structural blindness assertion: no s1_* keys can exist in state
+        assert not any(k.startswith("s1_") for k in state.keys()), (
+            "Blindness violation: System 1 field leaked into probe_blind!"
+        )
+        query = _reconstruct_query(state)
+        trace = _get_trace_session(config)
+
+        def _run_probe():
+            return system2_client.think(query, budget=0, mode="probe")
+
+        if trace is not None:
+            with trace.span(
+                name="probe_blind",
+                as_type="generation",
+                input_data={"question": query.question, "options": query.options, "budget": 0},
+                metadata={"step": 2, "blind": True},
+            ) as s:
+                p_resp = _run_probe()
+                model_id = getattr(p_resp, "model", None) or getattr(p_resp, "provider", "system2")
+                s["model"] = model_id
+                s["usage"] = {"total": int(p_resp.tokens_used)}
+                s["output"] = {"a0": p_resp.action, "tokens_used": int(p_resp.tokens_used)}
+        else:
+            p_resp = _run_probe()
+
+        model_id = getattr(p_resp, "model", None) or getattr(p_resp, "provider", "system2")
+        return {
+            "probe_ran": True,
+            "probe_action": p_resp.action,
+            "probe_reasoning": p_resp.reasoning_trace,
+            "probe_tokens": int(p_resp.tokens_used),
+            "probe_latency": float(p_resp.latency),
+            "probe_model": model_id,
+            "probe_mode": p_resp.mode,
+            "graph_path": ["probe_blind"],
+            "step_events": [
+                {
+                    "node": "probe_blind",
+                    "a0": p_resp.action,
+                    "tokens": int(p_resp.tokens_used),
+                    "model": model_id,
+                }
+            ],
+        }
+
+    # ------------------------------------------------------------------
+    # Node 2b: conflict_gate (Joins Step 1 & Step 2, evaluates conflict)
     # ------------------------------------------------------------------
     def conflict_gate(state: DualProcessState, config: RunnableConfig) -> Dict[str, Any]:
         query = _reconstruct_query(state)
@@ -129,23 +197,14 @@ def build_cognitive_nodes(
         a1 = state["s1_action"]
         c = state["s1_confidence"]
         raw = state.get("s1_raw", {}) or {}
+        probe_ran = bool(state.get("probe_ran", False))
+        a0 = state.get("probe_action")
         conflict = False
         reasons = []
-        tokens_added = 0
-
-        probe_ran = False
-        probe_action = None
-        probe_reasoning = None
-        probe_tokens = 0
-        probe_latency = 0.0
-        probe_model = None
-        probe_mode = None
 
         def _evaluate():
-            nonlocal conflict, tokens_added, probe_ran, probe_action, probe_reasoning
-            nonlocal probe_tokens, probe_latency, probe_model, probe_mode
-
-            # Step 2b: Zero-LLM-token Dual-S1 Ensemble Conflict Gate (P6)
+            nonlocal conflict
+            # Zero-LLM-token Dual-S1 Ensemble Conflict Gate (P6 / P7)
             if s1_conflict_gate and isinstance(raw, dict):
                 if "agreement" in raw and not bool(raw["agreement"]):
                     conflict = True
@@ -166,49 +225,31 @@ def build_cognitive_nodes(
                     conflict = True
                     reasons.append("cognitive_lure_flagged")
 
-            # Step 3: Non-thinking System 2 Probe (P3, B=0)
-            if probe:
-                p_resp = system2_client.think(query, budget=0, mode="probe")
-                probe_ran = True
-                probe_action = p_resp.action
-                probe_reasoning = p_resp.reasoning_trace
-                probe_tokens = int(p_resp.tokens_used)
-                probe_latency = float(p_resp.latency)
-                probe_model = getattr(p_resp, "model", None) or getattr(p_resp, "provider", "system2")
-                probe_mode = p_resp.mode
-                tokens_added += probe_tokens
-                if p_resp.action != a1:
-                    conflict = True
-                    reasons.append(f"probe_disagreement({p_resp.action}!={a1})")
+            # Parallel Probe Disagreement (P3: a0 != a1)
+            if probe_ran and a0 is not None and a0 != a1:
+                conflict = True
+                reasons.append(f"probe_disagreement({a0}!={a1})")
 
         if trace is not None:
             with trace.span(
                 name="conflict_gate",
                 as_type="guardrail",
-                input_data={"s1_action": a1, "s1_confidence": c, "s1_conflict_gate": s1_conflict_gate, "probe": probe},
+                input_data={
+                    "s1_action": a1,
+                    "s1_confidence": c,
+                    "probe_ran": probe_ran,
+                    "probe_action": a0,
+                    "s1_conflict_gate": s1_conflict_gate,
+                },
             ) as s:
                 _evaluate()
-                s["output"] = {
-                    "conflict": conflict,
-                    "reasons": reasons,
-                    "probe_ran": probe_ran,
-                    "probe_action": probe_action,
-                    "probe_tokens": probe_tokens,
-                }
+                s["output"] = {"conflict": conflict, "reasons": reasons}
         else:
             _evaluate()
 
         return {
             "conflict": conflict,
             "conflict_reason": ", ".join(reasons) if reasons else "none",
-            "probe_ran": probe_ran,
-            "probe_action": probe_action,
-            "probe_reasoning": probe_reasoning,
-            "probe_tokens": probe_tokens,
-            "probe_latency": probe_latency,
-            "probe_model": probe_model,
-            "probe_mode": probe_mode,
-            "tokens_spent": state.get("tokens_spent", 0) + tokens_added,
             "graph_path": ["conflict_gate"],
             "step_events": [
                 {
@@ -216,7 +257,6 @@ def build_cognitive_nodes(
                     "conflict": conflict,
                     "reason": ", ".join(reasons) if reasons else "none",
                     "probe_ran": probe_ran,
-                    "probe_tokens": probe_tokens,
                 }
             ],
         }
@@ -239,7 +279,6 @@ def build_cognitive_nodes(
         def _route():
             nonlocal route_decision, decision_band, route_reason, budget, post_error
 
-            # Step 4: Act Band (Law of Least Effort)
             if c >= tau and not conflict:
                 route_decision = "act"
                 decision_band = DecisionBand.ACT.value
@@ -248,7 +287,6 @@ def build_cognitive_nodes(
                 post_error = 1.0 - c
                 return
 
-            # Step 5: Compute EVC Optimal Budget B*(c, task)
             if budget_table is not None:
                 budget = budget_table.get_budget(c, task)
             else:
@@ -257,7 +295,6 @@ def build_cognitive_nodes(
             if conflict:
                 budget = max(budget, B_conf)
 
-            # Step 6: Zero budget decision (Act vs Give-Up)
             if budget == 0:
                 post_error = 1.0 - c
                 if (1.0 - c) <= give_up_tolerance:
@@ -270,7 +307,6 @@ def build_cognitive_nodes(
                     route_reason = "B=0 and 1-c > eps_g"
                 return
 
-            # Step 7 / Step 14: GiveUp(c, B) check on expected post-thinking error
             d = min(1.0, max(0.0, 2.0 * (1.0 - c)))
             ambiguity = 1.0 - (d ** 2.0)
             h_B = 1.0 - math.exp(-budget / 1024.0)
@@ -322,7 +358,7 @@ def build_cognitive_nodes(
         }
 
     # ------------------------------------------------------------------
-    # Node 4: act_release (Algorithm 1, Steps 4, 6, 13)
+    # Node 4: act_release (Table 12, Steps 3 & 3a)
     # ------------------------------------------------------------------
     def act_release(state: DualProcessState, config: RunnableConfig) -> Dict[str, Any]:
         trace = _get_trace_session(config)
@@ -348,6 +384,7 @@ def build_cognitive_nodes(
                 name="act_release",
                 as_type="span",
                 input_data={"s1_action": a1, "reason": reason},
+                metadata={"step": 3},
             ) as s:
                 s["output"] = {
                     "final_action": a1,
@@ -422,12 +459,16 @@ def build_cognitive_nodes(
         }
 
     # ------------------------------------------------------------------
-    # Node 6: system2_deliberate (Algorithm 1, Step 8)
+    # Node 6: system2_deliberate (Table 12, Step 4 — BlindThinkInput!)
     # ------------------------------------------------------------------
-    def system2_deliberate(state: DualProcessState, config: RunnableConfig) -> Dict[str, Any]:
+    def system2_deliberate(state: BlindThinkInput, config: RunnableConfig) -> Dict[str, Any]:
+        # Structural blindness assertion (Sec. 8.3): no s1_* keys can exist in state
+        assert not any(k.startswith("s1_") for k in state.keys()), (
+            "Blindness violation: System 1 field leaked into system2_deliberate!"
+        )
         query = _reconstruct_query(state)
         trace = _get_trace_session(config)
-        budget = state["budget_allocated"]
+        budget = int(state["budget_allocated"])
 
         def _think():
             return system2_client.think(query, budget=budget, mode="blind")
@@ -436,15 +477,15 @@ def build_cognitive_nodes(
             with trace.span(
                 name="system2_deliberate",
                 as_type="generation",
-                input_data={"question": query.question, "budget": budget, "mode": "blind"},
-                metadata={"stage": "System 2 Effortful Deliberation"},
+                input_data={"question": query.question, "budget_cap": budget, "mode": "blind"},
+                metadata={"stage": "System 2 Blind Deliberation", "step": 4, "blind": True},
             ) as s:
                 resp = _think()
                 model_id = getattr(resp, "model", None) or resp.mode
                 s["model"] = model_id
                 s["usage"] = {"total": int(resp.tokens_used), "output": int(resp.tokens_used)}
                 s["output"] = {
-                    "action": resp.action,
+                    "b": resp.action,
                     "mode": resp.mode,
                     "tokens_used": int(resp.tokens_used),
                     "latency_s": round(float(resp.latency), 4),
@@ -466,9 +507,7 @@ def build_cognitive_nodes(
             "s2_raw_content": resp.raw_content,
             "final_action": resp.action,
             "execution_mode": "DELIBERATE",
-            "tokens_spent": state.get("tokens_spent", 0) + int(resp.tokens_used),
             "model_used": model_id,
-            "conformal_set": conformal.predict_set(state["s1_probabilities"]),
             "graph_path": ["system2_deliberate"],
             "step_events": [
                 {
@@ -483,7 +522,7 @@ def build_cognitive_nodes(
         }
 
     # ------------------------------------------------------------------
-    # Node 7: system2_reconcile (Algorithm 1, Step 9 — Pattern P5)
+    # Node 7: system2_reconcile (Table 12, Step 5 — P5 sees (a1, c))
     # ------------------------------------------------------------------
     def system2_reconcile(state: DualProcessState, config: RunnableConfig) -> Dict[str, Any]:
         query = _reconstruct_query(state)
@@ -506,7 +545,7 @@ def build_cognitive_nodes(
                 name="system2_reconcile",
                 as_type="generation",
                 input_data={"hint_a1": a1, "hint_c": c, "blind_action": state.get("s2_action")},
-                metadata={"pattern": "P5_Blind_Then_Reconcile"},
+                metadata={"pattern": "P5_Blind_Then_Reconcile", "step": 5},
             ) as s:
                 resp = _reconcile()
                 s["model"] = getattr(resp, "model", None) or state.get("s2_model")
@@ -521,7 +560,6 @@ def build_cognitive_nodes(
             "reconcile_tokens": int(resp.tokens_used),
             "final_action": resp.action,
             "execution_mode": "RECONCILED",
-            "tokens_spent": state.get("tokens_spent", 0) + int(resp.tokens_used),
             "graph_path": ["system2_reconcile"],
             "step_events": [
                 {
@@ -533,7 +571,7 @@ def build_cognitive_nodes(
         }
 
     # ------------------------------------------------------------------
-    # Node 8: system1_verify (Algorithm 1, Steps 10-11 — Pattern P4)
+    # Node 8: system1_verify (Table 12, Step 6 — P4 Verifier)
     # ------------------------------------------------------------------
     def system1_verify(state: DualProcessState, config: RunnableConfig) -> Dict[str, Any]:
         query = _reconstruct_query(state)
@@ -556,7 +594,7 @@ def build_cognitive_nodes(
                 name="system1_verify",
                 as_type="guardrail",
                 input_data={"a1": a1, "s2_action": b, "kappa": kappa},
-                metadata={"pattern": "P4_Verifier_Guardrail"},
+                metadata={"pattern": "P4_Verifier_Guardrail", "step": 6},
             ) as s:
                 res = _verify()
                 s["output"] = res
@@ -587,7 +625,7 @@ def build_cognitive_nodes(
         }
 
     # ------------------------------------------------------------------
-    # Node 9: finalize_decision (Packaging + Langfuse Quantitative Scores)
+    # Node 9: finalize_decision (Packaging + Table 12 Langfuse Scores + Local Call Log)
     # ------------------------------------------------------------------
     def finalize_decision(state: DualProcessState, config: RunnableConfig) -> Dict[str, Any]:
         trace = _get_trace_session(config)
@@ -597,6 +635,13 @@ def build_cognitive_nodes(
         final_action = state["final_action"]
         is_correct = (final_action == gold) if gold else None
         full_path = list(state.get("graph_path", [])) + ["finalize_decision"]
+
+        total_tokens = (
+            int(state.get("probe_tokens", 0))
+            + int(state.get("s2_tokens_used", 0))
+            + int(state.get("reconcile_tokens", 0))
+        )
+        c_set = state.get("conformal_set") or conformal.predict_set(state["s1_probabilities"])
 
         notes = dict(state.get("notes") or {})
         notes.setdefault("budget_allocated", state.get("budget_allocated", 0))
@@ -609,11 +654,23 @@ def build_cognitive_nodes(
         notes["graph_path"] = full_path
 
         if trace is not None:
+            # Table 12 exact categorical & numeric scores for Langfuse confusion matrices
+            trace.score("c", float(state["s1_confidence"]), "NUMERIC")
             trace.score("s1_confidence", float(state["s1_confidence"]), "NUMERIC")
-            trace.score("evc_budget", float(state.get("budget_allocated", 0)), "NUMERIC")
-            trace.score("tokens_spent", float(state.get("tokens_spent", 0)), "NUMERIC")
-            trace.score("total_latency_s", round(total_latency, 4), "NUMERIC")
+            trace.score("a1", str(state["s1_action"]), "CATEGORICAL")
+            if state.get("probe_ran") and state.get("probe_action") is not None:
+                trace.score("a0", str(state["probe_action"]), "CATEGORICAL")
+            trace.score("band", str(state["decision_band"]), "CATEGORICAL")
             trace.score("decision_band", str(state["decision_band"]), "CATEGORICAL")
+            trace.score("B", float(state.get("budget_allocated", 0)), "NUMERIC")
+            trace.score("evc_budget", float(state.get("budget_allocated", 0)), "NUMERIC")
+            if state.get("s2_action") is not None:
+                trace.score("b", str(state["s2_action"]), "CATEGORICAL")
+            if state.get("verifier_verdict") is not None:
+                trace.score("verdict", str(state["verifier_verdict"]), "CATEGORICAL")
+            trace.score("action", str(final_action), "CATEGORICAL")
+            trace.score("tokens_spent", float(total_tokens), "NUMERIC")
+            trace.score("total_latency_s", round(total_latency, 4), "NUMERIC")
             trace.score("conflict_detected", bool(state.get("conflict", False)), "BOOLEAN")
             if state.get("verified_revert"):
                 trace.score("verifier_reverted", True, "BOOLEAN")
@@ -625,14 +682,37 @@ def build_cognitive_nodes(
                     "action": final_action,
                     "band": state["decision_band"],
                     "mode": state["execution_mode"],
-                    "tokens_spent": state.get("tokens_spent", 0),
+                    "tokens_spent": total_tokens,
                     "model_used": state.get("model_used"),
                     "is_correct": is_correct,
                 },
                 graph_path=full_path,
             )
 
+            # Sec. 8.3: Record structured local call log entry tied to trace_id & prompt hashes
+            trace._manager.append_call_log(
+                {
+                    "trace_id": trace.trace_id,
+                    "query_id": state["query_id"],
+                    "task": state.get("task", "general"),
+                    "pattern": state.get("pattern_name", "custom"),
+                    "a1": state["s1_action"],
+                    "c": float(state["s1_confidence"]),
+                    "a0": state.get("probe_action"),
+                    "band": state["decision_band"],
+                    "budget": int(state.get("budget_allocated", 0)),
+                    "b": state.get("s2_action"),
+                    "final_action": final_action,
+                    "gold_answer": gold,
+                    "verdict": state.get("verifier_verdict"),
+                    "tokens_spent": total_tokens,
+                    "latency_s": round(total_latency, 4),
+                }
+            )
+
         return {
+            "tokens_spent": total_tokens,
+            "conformal_set": c_set,
             "total_latency": total_latency,
             "is_correct": is_correct,
             "notes": notes,
@@ -643,7 +723,7 @@ def build_cognitive_nodes(
                     "action": final_action,
                     "band": state["decision_band"],
                     "mode": state["execution_mode"],
-                    "tokens_spent": state.get("tokens_spent", 0),
+                    "tokens_spent": total_tokens,
                     "total_latency_s": round(total_latency, 4),
                 }
             ],
@@ -667,6 +747,7 @@ def build_cognitive_nodes(
 
     return {
         "system1_decide": system1_decide,
+        "probe_blind": probe_blind,
         "conflict_gate": conflict_gate,
         "metacognitive_router": metacognitive_router,
         "act_release": act_release,
@@ -675,7 +756,6 @@ def build_cognitive_nodes(
         "system2_reconcile": system2_reconcile,
         "system1_verify": system1_verify,
         "finalize_decision": finalize_decision,
-        # Edge routing functions
         "_route_after_metacognition": route_after_metacognition,
         "_route_after_deliberate": route_after_deliberate,
         "_route_after_reconcile": route_after_reconcile,

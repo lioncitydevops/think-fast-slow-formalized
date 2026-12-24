@@ -324,9 +324,10 @@ class NemotronTieredSystem2Client:
                 provider="nemotron",
             )
 
+        # Sec. 8.3 (23 Dec 2026): B is used only as the token cap (max_tokens) and never shown in the prompt.
         sys_prompt = lf.get_prompt(
             "s2-blind-deliberate",
-            variables={"model": model_id, "budget": budget, "options": options_str},
+            variables={"model": model_id, "options": options_str},
         )
         user_content = f"Context: {query.text}\nQuestion: {query.question}\nOptions: {options_str}"
         if mode == "informed" and hint_a1 is not None and hint_c is not None:

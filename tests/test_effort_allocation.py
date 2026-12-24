@@ -48,11 +48,11 @@ def test_table_6_canonical_return_curves():
     assert "early-flat" in curve_names
     assert "threshold" in curve_names
     assert "inverted-U" in curve_names
-    # Check saturating kept = 1.0, threshold kept = 0.45
+    # Check saturating kept = 1.0, threshold kept = 0.41 (Table 6, 23 Dec 2026)
     sat = next(c for c in curves if c["curve"] == "saturating")
     thresh = next(c for c in curves if c["curve"] == "threshold")
     assert sat["kept"] == 1.00
-    assert thresh["kept"] == 0.45
+    assert thresh["kept"] == 0.41
 
 def test_prop_5_7_threshold_minimum_effective_budget():
     """29. Proposition 5.7: Minimum effective budget on threshold curve."""

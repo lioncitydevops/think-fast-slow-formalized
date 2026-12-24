@@ -247,13 +247,52 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("taskDomain").value = domainKey;
   }
 
-  // Load Replications Data (Table 6 & Table 9)
+  // Load Replications Data (Table 6, Table 9, and Table 13)
   fetch("/api/replications")
     .then(r => r.json())
     .then(data => {
       renderTable3(data.table_3);
       renderTable5(data.table_5);
+      if (data.table_13) renderTable13(data.table_13);
     });
+
+  function renderTable13(t13) {
+    const bodyA = document.getElementById("table13aBody");
+    const bodyB = document.getElementById("table13bBody");
+    const summary = document.getElementById("table13Summary");
+    if (bodyA && t13.table_13a_routing && t13.table_13a_routing.shares) {
+      const sh = t13.table_13a_routing.shares;
+      bodyA.innerHTML = ["ACT", "DELIBERATE", "GIVE_UP"].map(band => `
+        <tr>
+          <td style="font-weight: 600; color: #fff;">${band.toLowerCase()}</td>
+          <td style="font-family: var(--font-mono); color: var(--accent-emerald);">${(sh[band].s1_right * 100).toFixed(1)}%</td>
+          <td style="font-family: var(--font-mono); color: var(--accent-rose);">${(sh[band].s1_wrong * 100).toFixed(1)}%</td>
+          <td style="font-family: var(--font-mono);">${(sh[band].total * 100).toFixed(1)}%</td>
+        </tr>
+      `).join("");
+    }
+    if (bodyB && t13.table_13b_who_is_right && t13.table_13b_who_is_right.shares_of_all) {
+      const w = t13.table_13b_who_is_right;
+      const sh = w.shares_of_all;
+      bodyB.innerHTML = `
+        <tr>
+          <td style="font-weight: 600; color: #fff;">S1 right</td>
+          <td style="font-family: var(--font-mono); color: var(--accent-emerald);">${(sh.both_right * 100).toFixed(1)}%</td>
+          <td style="font-family: var(--font-mono); color: var(--accent-rose);">${(sh.broken * 100).toFixed(1)}% (broken)</td>
+          <td style="font-family: var(--font-mono);">${(sh.s1_right_total * 100).toFixed(1)}%</td>
+        </tr>
+        <tr>
+          <td style="font-weight: 600; color: #fff;">S1 wrong</td>
+          <td style="font-family: var(--font-mono); color: var(--accent-cyan);">${(sh.fixed * 100).toFixed(1)}% (fixed)</td>
+          <td style="font-family: var(--font-mono); color: var(--text-muted);">${(sh.both_wrong * 100).toFixed(1)}%</td>
+          <td style="font-family: var(--font-mono);">${(sh.s1_wrong_total * 100).toFixed(1)}%</td>
+        </tr>
+      `;
+      if (summary) {
+        summary.textContent = `G(Z) = fixed − broken = +${(w.G_Z_fixed_minus_broken * 100).toFixed(2)} pts | M_Z = ${(w.M_Z * 100).toFixed(1)}% | W₂ = ${w.W2.toFixed(2)} | Act-band error = ${(t13.table_13a_routing.act_band_error_rate * 100).toFixed(1)}%`;
+      }
+    }
+  }
 
   function renderTable3(rows) {
     const tbody = document.querySelector("#table3Body");

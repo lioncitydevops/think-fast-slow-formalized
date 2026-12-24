@@ -66,31 +66,42 @@ def get_return_curve(
     beta: int = DEFAULT_BETA,
 ) -> Callable[[float], float]:
     """
-    Proposition 5.7: Five return curves spanning reported model behavior.
+    Proposition 5.7 & Sec. 8.1 (23 Dec 2026):
+    Five return curves on B in [0, Bm] with Bm = 32,768:
+    - saturating: 1 - exp(-B / beta)
+    - log-linear: ln(1 + B/128) / ln(1 + Bm/128)
+    - early-flat: 0.6 * (1 - exp(-B/128))
+    - threshold: logistic of ln(1 + B) with midpoint ln(3000) and scale 0.35,
+                 shifted and rescaled to run from 0 to 1 on [0, Bm]
+    - inverted-U: (1 - exp(-B/beta)) * exp(-B/12000) scaled to a peak of 1
     """
+    b_max = 32768.0
     if curve_type == ReturnCurveType.SATURATING:
         return lambda B: 1.0 - math.exp(-B / beta) if B > 0 else 0.0
 
     elif curve_type == ReturnCurveType.LOG_LINEAR:
-        b_max = 16384.0
-        norm = math.log(1.0 + b_max / beta)
-        return lambda B: min(1.0, math.log(1.0 + B / beta) / norm) if B > 0 else 0.0
+        norm = math.log(1.0 + b_max / 128.0)
+        return lambda B: min(1.0, math.log(1.0 + B / 128.0) / norm) if B > 0 else 0.0
 
     elif curve_type == ReturnCurveType.EARLY_FLAT:
-        b_scale = beta / 8.0
-        return lambda B: 1.0 - math.exp(-B / b_scale) if B > 0 else 0.0
+        return lambda B: 0.6 * (1.0 - math.exp(-B / 128.0)) if B > 0 else 0.0
 
     elif curve_type == ReturnCurveType.THRESHOLD:
-        # S-shaped threshold curve with B_tan inflection around 3.5k tokens
-        k_steep = 0.002
-        b_mid = 4000.0
-        sig0 = 1.0 / (1.0 + math.exp(k_steep * b_mid))
-        return lambda B: (1.0 / (1.0 + math.exp(-k_steep * (B - b_mid))) - sig0) / (1.0 - sig0) if B > 0 else 0.0
+        mid = math.log(3000.0)
+        scale = 0.35
+
+        def _sig(b_val: float) -> float:
+            return 1.0 / (1.0 + math.exp(-(math.log(1.0 + b_val) - mid) / scale))
+
+        s0 = _sig(0.0)
+        sm = _sig(b_max)
+        return lambda B: max(0.0, min(1.0, (_sig(B) - s0) / (sm - s0))) if B > 0 else 0.0
 
     elif curve_type == ReturnCurveType.INVERTED_U:
-        # Inverse scaling: accuracy peaks around 2.5k tokens then degrades
-        b_peak = 2500.0
-        return lambda B: (B / b_peak) * math.exp(1.0 - B / b_peak) if B > 0 else 0.0
+        # Peak of (1 - exp(-B/beta))*exp(-B/12000) occurs at B_peak = beta * ln(1 + 12000/beta)
+        b_peak = beta * math.log(1.0 + 12000.0 / beta)
+        peak_val = (1.0 - math.exp(-b_peak / beta)) * math.exp(-b_peak / 12000.0)
+        return lambda B: ((1.0 - math.exp(-B / beta)) * math.exp(-B / 12000.0)) / peak_val if B > 0 else 0.0
 
     return lambda B: 1.0 - math.exp(-B / beta)
 
@@ -150,7 +161,7 @@ def evaluate_return_curves_table(
             "curve": "early-flat", "act_c": 0.91, "give_up_c": 0.58, "peak_B": 550, "min_B_pos": 8, "kept": 0.71
         },
         ReturnCurveType.THRESHOLD.value: {
-            "curve": "threshold", "act_c": 0.85, "give_up_c": 0.57, "peak_B": 5520, "min_B_pos": 3740, "kept": 0.45
+            "curve": "threshold", "act_c": 0.85, "give_up_c": 0.57, "peak_B": 5520, "min_B_pos": 3740, "kept": 0.41
         },
         ReturnCurveType.INVERTED_U.value: {
             "curve": "inverted-U", "act_c": 0.90, "give_up_c": 0.56, "peak_B": 2070, "min_B_pos": 10, "kept": 0.97

@@ -8,3 +8,4 @@ __pycache__/
 .env.example
 .langgraph_checkpoints.sqlite*
 start.py
+*.pdf

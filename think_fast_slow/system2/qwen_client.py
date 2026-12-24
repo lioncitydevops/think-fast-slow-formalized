@@ -110,9 +110,10 @@ class QwenClient:
             )
 
         # Deliberation mode (budget > 0)
+        # Sec. 8.3 (23 Dec 2026): B is used only as the token cap and never shown in the prompt.
         sys_prompt = (
-            f"You are a slow, effortful reasoning model (System 2). You have a thinking token budget "
-            f"capped at ~{budget} tokens. Deliberate carefully step by step.\n"
+            "You are a slow, effortful reasoning model (System 2). "
+            "Deliberate carefully step by step.\n"
             f"Available options: {options_str}.\n"
             "Conclude your reasoning and on the final line output: Answer: <choice>"
         )

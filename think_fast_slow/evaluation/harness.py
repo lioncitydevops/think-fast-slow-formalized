@@ -24,6 +24,7 @@ from ..patterns import (
 from .datasets import generate_benchmark_datasets
 from .hypotheses import evaluate_table_11_hypotheses
 from .replications import replicate_table_6, replicate_table_9
+from .confusion_matrices import compute_all_confusion_matrices, replicate_table_13
 
 class EvaluationHarness:
     """
@@ -111,8 +112,22 @@ class EvaluationHarness:
         }
 
         pattern_metrics = {}
+        p2_call_log: List[Dict[str, Any]] = []
         for pname, controller in patterns.items():
             run_results = [controller.execute(q) for q in t1_test]
+            if pname == "P2_Budgeted":
+                for q_item, r_item in zip(t1_test, run_results):
+                    p2_call_log.append(
+                        {
+                            "query_id": q_item.id,
+                            "a1": r_item.system1.action,
+                            "c": r_item.system1.confidence,
+                            "band": r_item.band.value,
+                            "b": r_item.qwen.action if r_item.qwen else None,
+                            "final_action": r_item.action,
+                            "gold_answer": q_item.gold_answer,
+                        }
+                    )
             acc = sum(1 for r in run_results if r.is_correct) / len(run_results)
             mean_tokens = np.mean([r.tokens_spent for r in run_results])
             act_count = sum(1 for r in run_results if r.band == DecisionBand.ACT)
@@ -273,6 +288,8 @@ class EvaluationHarness:
             "hypotheses": hypotheses_eval,
             "table_6_replication": replicate_table_6(),
             "table_9_replication": replicate_table_9(n_samples=5000),
+            "table_13_replication": replicate_table_13(n_samples=10000),
+            "confusion_matrices": compute_all_confusion_matrices(p2_call_log),
             # Backward compatibility aliases
             "table_3_replication": replicate_table_6(),
             "table_5_replication": replicate_table_9(n_samples=5000),
