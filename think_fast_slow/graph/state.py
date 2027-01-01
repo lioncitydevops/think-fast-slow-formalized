@@ -12,6 +12,9 @@ from __future__ import annotations
 import operator
 from typing import Annotated, Any, Dict, List, Optional, TypedDict
 
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+
 
 class BlindProbeInput(TypedDict, total=False):
     """Narrow input schema for Step 2 (probe): query only — zero System 1 fields."""
@@ -120,12 +123,16 @@ class DualProcessState(TypedDict, total=False):
 
     # --- Final Decision & Observability ---
     final_action: str
+    answer: str
     execution_mode: str
     tokens_spent: int
     total_latency: float
     is_correct: Optional[bool]
     model_used: str
     notes: Dict[str, Any]
+
+    # --- Chat / LangSmith Studio Message Channel ---
+    messages: Annotated[List[AnyMessage], add_messages]
 
     # --- Reducers for Parallel Node Paths & Event Stream ---
     graph_path: Annotated[List[str], operator.add]
