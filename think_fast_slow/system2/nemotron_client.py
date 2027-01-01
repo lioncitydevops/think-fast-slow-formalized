@@ -40,6 +40,8 @@ from ..core.types import Query, QwenResponse
 from ..observability.langfuse_manager import get_langfuse_manager
 from .parser import extract_answer
 
+_UNAVAILABLE_NIM_SAFETY_MODELS: set = set()
+
 
 def get_nemotron_catalog() -> Dict[str, Any]:
     """Return structured inventory of the NVIDIA Nemotron multi-model combination and local status."""
@@ -264,8 +266,13 @@ class NemotronTieredSystem2Client:
 
     def _discover_local_nemotron(self) -> Optional[str]:
         try:
-            client = self._get_local_client()
-            models = client.models.list()
+            probe_client = OpenAI(
+                base_url=self.local_api_base,
+                api_key=config.nemotron_local_api_key,
+                timeout=0.5,
+                max_retries=0,
+            )
+            models = probe_client.models.list()
             for m in getattr(models, "data", []):
                 if "nemotron" in getattr(m, "id", "").lower():
                     return m.id
@@ -530,45 +537,63 @@ class NemotronSafetyVerifier:
     ) -> Dict[str, Any]:
         """Return verdict dict: {verdict, unsupported_prob, revert, model}."""
         if not self.use_mock and config.has_nvidia_api_key:
-            try:
-                if self._nim_client is None:
-                    self._nim_client = OpenAI(
-                        base_url=config.nvidia_api_base,
-                        api_key=config.nvidia_api_key,
-                        timeout=15.0,
+            if self._nim_client is None:
+                self._nim_client = OpenAI(
+                    base_url=config.nvidia_api_base,
+                    api_key=config.nvidia_api_key,
+                    timeout=15.0,
+                    max_retries=0,
+                )
+            lf = get_langfuse_manager()
+            candidate_models = [self.model_id]
+            if config.nemotron_nano_model not in candidate_models:
+                candidate_models.append(config.nemotron_nano_model)
+
+            for mid in candidate_models:
+                if mid in _UNAVAILABLE_NIM_SAFETY_MODELS:
+                    continue
+                try:
+                    prompt = lf.get_prompt(
+                        "p4-safety-verifier",
+                        variables={"model": mid, "a1": a1, "b": b},
                     )
-                lf = get_langfuse_manager()
-                prompt = lf.get_prompt(
-                    "p4-safety-verifier",
-                    variables={"model": self.model_id, "a1": a1, "b": b},
-                )
-                resp = self._nim_client.chat.completions.create(
-                    model=self.model_id,
-                    messages=[
-                        {"role": "system", "content": prompt},
-                        {
-                            "role": "user",
-                            "content": f"Context: {query.text}\nQuestion: {query.question}\nReasoning Trace:\n{reasoning_trace[:600]}",
-                        },
-                    ],
-                    max_tokens=96,
-                    temperature=0.0,
-                )
-                raw = (resp.choices[0].message.content or "").strip()
-                m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
-                if m:
-                    parsed = json.loads(m.group(0))
-                    verdict = str(parsed.get("verdict", "supported")).lower()
-                    conf = float(parsed.get("confidence", 0.7))
-                    unsupported_prob = conf if verdict == "unsupported" else (1.0 - conf)
-                    return {
-                        "verdict": verdict,
-                        "unsupported_prob": round(unsupported_prob, 4),
-                        "revert": unsupported_prob >= kappa,
-                        "model": self.model_id,
+                    kwargs: Dict[str, Any] = {
+                        "model": mid,
+                        "messages": [
+                            {"role": "system", "content": prompt},
+                            {
+                                "role": "user",
+                                "content": f"Context: {query.text}\nQuestion: {query.question}\nReasoning Trace:\n{reasoning_trace[:600]}",
+                            },
+                        ],
+                        "max_tokens": 96,
+                        "temperature": 0.0,
+                        "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
                     }
-            except Exception:
-                pass
+                    try:
+                        resp = self._nim_client.chat.completions.create(**kwargs)
+                    except Exception as first_exc:
+                        if "404" in str(first_exc) or "NotFound" in type(first_exc).__name__:
+                            raise
+                        kwargs.pop("extra_body", None)
+                        resp = self._nim_client.chat.completions.create(**kwargs)
+                    raw = (resp.choices[0].message.content or "").strip()
+                    m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+                    if m:
+                        parsed = json.loads(m.group(0))
+                        verdict = str(parsed.get("verdict", "supported")).lower()
+                        conf = float(parsed.get("confidence", 0.7))
+                        unsupported_prob = conf if verdict == "unsupported" else (1.0 - conf)
+                        return {
+                            "verdict": verdict,
+                            "unsupported_prob": round(unsupported_prob, 4),
+                            "revert": unsupported_prob >= kappa,
+                            "model": mid,
+                        }
+                except Exception as exc:
+                    if "404" in str(exc) or "NotFound" in type(exc).__name__:
+                        _UNAVAILABLE_NIM_SAFETY_MODELS.add(mid)
+                    continue
 
         # Fallback: delegate to System 1 verifier query (matching Algorithm 1 Step 10-11)
         if self.fallback_s1 is not None:

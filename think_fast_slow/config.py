@@ -52,21 +52,21 @@ class DualProcessConfig:
     )
     nemotron_local_gguf_path: str = field(default_factory=_default_local_nemotron_gguf)
 
-    # Specialized Nemotron model roles across System 1 & Tiered System 2
+    # Specialized Nemotron model roles across System 1 & Tiered System 2 (verified live on NVIDIA NIM)
     nemotron_decision_model: str = field(
         default_factory=lambda: os.getenv("NEMOTRON_DECISION_MODEL", "nvidia/nemotron-3.5-decision-8b")
     )
     nemotron_nano_model: str = field(
-        default_factory=lambda: os.getenv("NEMOTRON_NANO_MODEL", "nvidia/nemotron-3-nano-30b-a3b")
+        default_factory=lambda: os.getenv("NEMOTRON_NANO_MODEL", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
     )
     nemotron_super_model: str = field(
-        default_factory=lambda: os.getenv("NEMOTRON_SUPER_MODEL", "nvidia/nemotron-3-super-120b-a12b")
+        default_factory=lambda: os.getenv("NEMOTRON_SUPER_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b")
     )
     nemotron_ultra_model: str = field(
         default_factory=lambda: os.getenv("NEMOTRON_ULTRA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
     )
     nemotron_safety_model: str = field(
-        default_factory=lambda: os.getenv("NEMOTRON_SAFETY_MODEL", "nvidia/nemotron-content-safety-reasoning-4b")
+        default_factory=lambda: os.getenv("NEMOTRON_SAFETY_MODEL", "nvidia/llama-3.1-nemotron-safety-guard-8b-v3")
     )
 
     # ------------------------------------------------------------------

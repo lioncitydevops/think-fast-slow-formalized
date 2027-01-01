@@ -1,0 +1,9 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "dual_process_p7_nemotron": "./think_fast_slow/graph/studio.py:dual_process_p7_nemotron",
+    "dual_process_p3_probe": "./think_fast_slow/graph/studio.py:dual_process_p3_probe",
+    "dual_process_p5_reconcile": "./think_fast_slow/graph/studio.py:dual_process_p5_reconcile"
+  },
+  "env": ".env"
+}

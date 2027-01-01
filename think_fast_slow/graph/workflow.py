@@ -100,6 +100,7 @@ class DualProcessGraph:
         pattern_name: str = "custom",
         checkpointer_type: Optional[str] = None,
         sqlite_path: Optional[str] = None,
+        use_checkpointer: bool = True,
         langfuse_manager: Optional[LangfuseManager] = None,
         safety_verifier: Optional[NemotronSafetyVerifier] = None,
     ):
@@ -111,8 +112,10 @@ class DualProcessGraph:
         self._sqlite_conn: Optional[sqlite3.Connection] = None
 
         cp_type = (checkpointer_type or app_config.langgraph_checkpointer or "memory").lower()
-        self.checkpointer_type = cp_type
-        if cp_type == "sqlite" and SqliteSaver is not None:
+        self.checkpointer_type = cp_type if use_checkpointer else "managed_by_studio"
+        if not use_checkpointer:
+            self.checkpointer = None
+        elif cp_type == "sqlite" and SqliteSaver is not None:
             db_path = sqlite_path or app_config.langgraph_sqlite_path
             self._sqlite_conn = sqlite3.connect(db_path, check_same_thread=False)
             self.checkpointer = SqliteSaver(self._sqlite_conn)

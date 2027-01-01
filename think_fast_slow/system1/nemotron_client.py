@@ -28,6 +28,8 @@ from ..config import config
 from ..core.types import Query, System1Response
 from ..observability.langfuse_manager import get_langfuse_manager
 
+_UNAVAILABLE_NIM_S1_MODELS: set = set()
+
 
 def _parse_decision_json(
     raw_text: str,
@@ -82,9 +84,9 @@ def _parse_decision_json(
         probs = _synthesize_probs(action, conf, options)
         return action, conf, probs
     except Exception:
-        # Fallback regex extraction against options
-        for opt in options:
-            if re.search(r"\b" + re.escape(opt) + r"\b", raw_text, re.IGNORECASE):
+        # Fallback extraction against options (supports symbols like '$0.05' or '50%')
+        for opt in sorted(options, key=len, reverse=True):
+            if opt.lower() in raw_text.lower():
                 return opt, 0.78, _synthesize_probs(opt, 0.78, options)
         return options[0], 0.65, _synthesize_probs(options[0], 0.65, options)
 
@@ -148,7 +150,8 @@ class NemotronDecisionClient:
             self._local_client = OpenAI(
                 base_url=self.local_api_base,
                 api_key=config.nemotron_local_api_key,
-                timeout=min(self.timeout, 4.0),
+                timeout=min(self.timeout, 0.8),
+                max_retries=0,
             )
         return self._local_client
 
@@ -196,9 +199,11 @@ class NemotronDecisionClient:
                 except Exception as exc:
                     last_err = exc
 
-        # 2. Try NVIDIA NIM Cloud (`nvidia/nemotron-3.5-decision-8b` -> `nvidia/nemotron-3-nano-30b-a3b`)
+        # 2. Try NVIDIA NIM Cloud (`decision_model` -> `nano_model`), caching 404 models to avoid repeat latency
         if self.api_key and len(self.api_key) > 8:
             for model_id in (self.decision_model, self.nano_model):
+                if model_id in _UNAVAILABLE_NIM_S1_MODELS:
+                    continue
                 try:
                     return self._live_openai_judge(
                         client=self._get_nim_client(),
@@ -209,6 +214,8 @@ class NemotronDecisionClient:
                         disable_thinking=True,
                     )
                 except Exception as exc:
+                    if "404" in str(exc) or "NotFound" in type(exc).__name__:
+                        _UNAVAILABLE_NIM_S1_MODELS.add(model_id)
                     last_err = exc
 
         if allow_fallback:

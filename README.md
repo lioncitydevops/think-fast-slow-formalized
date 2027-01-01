@@ -14,6 +14,10 @@ This launches the dashboard at `http://127.0.0.1:8000` and opens it in your brow
   ```bash
   python start.py --local-llm
   ```
+- To launch **LangSmith Studio** (visual LangGraph node debugger & time-travel UI at `http://127.0.0.1:2024`):
+  ```bash
+  python start.py --studio
+  ```
 - Optional cloud keys (see `.env.example`): add `NVIDIA_API_KEY` for Nemotron NIM models and `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` for live Langfuse Cloud tracing. Without them, local telemetry + calibrated fallbacks work out of the box.
 
 ## Run Tests

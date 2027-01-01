@@ -218,3 +218,29 @@ def test_langgraph_sqlite_checkpointer_and_streaming(tmp_path):
     assert ckpt is not None
     assert ckpt["final_action"] == "security_risk"
     ctrl_sql.graph.close()
+
+
+def test_langsmith_studio_graphs_invoke_cleanly(monkeypatch):
+    monkeypatch.setenv("STUDIO_USE_MOCK", "true")
+    import importlib
+    import think_fast_slow.graph.studio as studio_mod
+
+    importlib.reload(studio_mod)
+    out_p7 = studio_mod.dual_process_p7_nemotron.invoke({})
+    assert out_p7["final_action"] in ["security_risk", "safe_to_merge"]
+    assert "studio_ingest" in out_p7["graph_path"]
+    assert "finalize_decision" in out_p7["graph_path"]
+
+    out_p3 = studio_mod.dual_process_p3_probe.invoke(
+        {
+            "text": "A bat and a ball cost $1.10 in total.",
+            "question": "How much does the ball cost?",
+            "options": ["$0.10", "$0.05"],
+            "task": "crt",
+            "is_lure": True,
+            "gold_answer": "$0.05",
+        }
+    )
+    assert out_p3["final_action"] in ["$0.10", "$0.05"]
+    assert "probe_blind" in out_p3["graph_path"]
+    assert "system1_decide" in out_p3["graph_path"]
