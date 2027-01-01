@@ -118,6 +118,12 @@ def _generate_open_ended_answer(
         timeout=60.0,
         max_retries=0,
     )
+    if os.getenv("LANGSMITH_TRACING", "").lower() in ("1", "true", "yes"):
+        try:
+            from langsmith.wrappers import wrap_openai
+            client = wrap_openai(client)
+        except Exception:
+            pass
     sys_msg = (
         "You are a clear, helpful assistant powered by NVIDIA Nemotron in a Dual-Process "
         "(Think Fast, Slow) cognitive architecture. Answer the user's question directly, "

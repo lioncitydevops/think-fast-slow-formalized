@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import re
 import time
@@ -41,6 +42,17 @@ from ..observability.langfuse_manager import get_langfuse_manager
 from .parser import extract_answer
 
 _UNAVAILABLE_NIM_SAFETY_MODELS: set = set()
+
+
+def _trace_openai_client(client: OpenAI) -> OpenAI:
+    """Wrap OpenAI client with LangSmith tracing when LANGSMITH_TRACING is enabled."""
+    if os.getenv("LANGSMITH_TRACING", "").lower() in ("1", "true", "yes"):
+        try:
+            from langsmith.wrappers import wrap_openai
+            return wrap_openai(client)
+        except Exception:
+            pass
+    return client
 
 
 def get_nemotron_catalog() -> Dict[str, Any]:
@@ -161,19 +173,23 @@ class NemotronTieredSystem2Client:
 
     def _get_local_client(self) -> OpenAI:
         if self._local_client is None:
-            self._local_client = OpenAI(
-                base_url=self.local_api_base,
-                api_key=config.nemotron_local_api_key,
-                timeout=60.0,
+            self._local_client = _trace_openai_client(
+                OpenAI(
+                    base_url=self.local_api_base,
+                    api_key=config.nemotron_local_api_key,
+                    timeout=60.0,
+                )
             )
         return self._local_client
 
     def _get_nim_client(self) -> OpenAI:
         if self._nim_client is None:
-            self._nim_client = OpenAI(
-                base_url=self.nvidia_api_base,
-                api_key=self.nvidia_api_key or "none",
-                timeout=120.0,
+            self._nim_client = _trace_openai_client(
+                OpenAI(
+                    base_url=self.nvidia_api_base,
+                    api_key=self.nvidia_api_key or "none",
+                    timeout=120.0,
+                )
             )
         return self._nim_client
 
@@ -538,11 +554,13 @@ class NemotronSafetyVerifier:
         """Return verdict dict: {verdict, unsupported_prob, revert, model}."""
         if not self.use_mock and config.has_nvidia_api_key:
             if self._nim_client is None:
-                self._nim_client = OpenAI(
-                    base_url=config.nvidia_api_base,
-                    api_key=config.nvidia_api_key,
-                    timeout=15.0,
-                    max_retries=0,
+                self._nim_client = _trace_openai_client(
+                    OpenAI(
+                        base_url=config.nvidia_api_base,
+                        api_key=config.nvidia_api_key,
+                        timeout=15.0,
+                        max_retries=0,
+                    )
                 )
             lf = get_langfuse_manager()
             candidate_models = [self.model_id]

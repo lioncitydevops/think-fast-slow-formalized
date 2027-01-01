@@ -31,6 +31,17 @@ from ..observability.langfuse_manager import get_langfuse_manager
 _UNAVAILABLE_NIM_S1_MODELS: set = set()
 
 
+def _trace_openai_client(client: OpenAI) -> OpenAI:
+    """Wrap OpenAI client with LangSmith tracing when LANGSMITH_TRACING is enabled."""
+    if os.getenv("LANGSMITH_TRACING", "").lower() in ("1", "true", "yes"):
+        try:
+            from langsmith.wrappers import wrap_openai
+            return wrap_openai(client)
+        except Exception:
+            pass
+    return client
+
+
 def _parse_decision_json(
     raw_text: str,
     options: List[str],
@@ -138,20 +149,24 @@ class NemotronDecisionClient:
 
     def _get_nim_client(self) -> OpenAI:
         if self._nim_client is None:
-            self._nim_client = OpenAI(
-                base_url=self.nvidia_api_base,
-                api_key=self.api_key,
-                timeout=self.timeout,
+            self._nim_client = _trace_openai_client(
+                OpenAI(
+                    base_url=self.nvidia_api_base,
+                    api_key=self.api_key,
+                    timeout=self.timeout,
+                )
             )
         return self._nim_client
 
     def _get_local_client(self) -> OpenAI:
         if self._local_client is None:
-            self._local_client = OpenAI(
-                base_url=self.local_api_base,
-                api_key=config.nemotron_local_api_key,
-                timeout=min(self.timeout, 0.8),
-                max_retries=0,
+            self._local_client = _trace_openai_client(
+                OpenAI(
+                    base_url=self.local_api_base,
+                    api_key=config.nemotron_local_api_key,
+                    timeout=min(self.timeout, 0.8),
+                    max_retries=0,
+                )
             )
         return self._local_client
 
